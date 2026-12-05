@@ -17,6 +17,10 @@ di server. Jadi API key tidak ikut ke bundle JavaScript atau DevTools.
 ## Fitur
 
 - **Komik** - cari lintas situs, detail komik, daftar chapter, dan pembaca webtoon/manga.
+- **Pencarian gabungan** - tab **Semua** menggabungkan hasil komik dan novel dalam satu daftar,
+  dengan skor relevansi dan penggabungan judul yang sama dari beberapa sumber.
+- **Fallback sumber** - kalau satu sumber komik sedang bermasalah, API otomatis mencoba sumber
+  aktif lain. Lembar menampilkan sumber yang akhirnya dipakai di halaman detail.
 - **Novel** - rak novel populer, update chapter terbaru, pencarian, detail novel, dan daftar chapter.
 - **Chapter acak** - tombol di halaman novel untuk membuka chapter mana saja, cocok buat menjelajah judul baru.
 - **Pembaca novel** - teks chapter lengkap dengan tipografi serif/sans, ukuran huruf, tinggi
@@ -55,6 +59,20 @@ membacanya langsung di sumber. Teks tetap milik penulis dan penerjemahnya.
 
 Sampul novel juga tidak tersedia dari API. Lembar membuat sampul generatif dari judul dan jumlah
 chapter, jadi tiap novel tetap punya identitas visual tanpa gambar palsu.
+
+## Integrasi dengan API
+
+Lembar memakai endpoint API versi terbaru:
+
+- `GET /api/search?q=&type=comic|novel|all&site=&sort=relevance|title|site|type&dedupe=1`
+  untuk tab **Cari** dan **Semua**. Hasil novel dan komik dinormalisasi ke bentuk kartu yang sama.
+- `GET /api/comics/:slug?site=` dan `GET /api/chapters/:chapterId/pages?site=`. `site` boleh
+  kosong; API akan mendeteksi sumber pemilik chapter atau melakukan fallback.
+- `GET /api/cache` untuk statistik cache. Halaman **Diagnosa** menampilkan hitungan
+  hit/stale/miss untuk cache HTTP, komik, dan novel.
+
+Kalau API tujuan masih versi lama (tanpa `type=all`), tab **Semua** akan menampilkan error dari
+API. Tab **Komik** dan **Novel** tetap berjalan seperti biasa.
 
 ## Jalankan lokal
 

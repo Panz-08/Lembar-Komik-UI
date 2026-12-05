@@ -125,11 +125,11 @@ const ENV_API = (!IS_WOKKU && RAW_ENV_API === OLD_VERCEL_API)
   : (RAW_ENV_API || DEFAULT_API);
 const SITE = 'komikindo';   // situs bawaan untuk data lama (tanpa awalan situs)
 const SITES = [['komikindo', 'Komikindo'], ['komiku', 'Komiku'], ['komiku-asia', 'Komiku Asia'], ['mgkomik', 'MGKomik'], ['shinigami', 'Shinigami']];
-const siteName = id => (SITES.find(x => x[0] === id) || [0, id])[1];
+const siteName = id => (id === 'sakuranovel' ? 'Sakuranovel' : (SITES.find(x => x[0] === id) || [0, id])[1]);
 // kunci judul = "situs~id" (data lama tanpa "~" dianggap Komikindo)
 const mk = (site, id) => site + '~' + id;
 const sp = key => { const i = String(key).indexOf('~'); return i < 0 ? { site: SITE, id: String(key) } : { site: key.slice(0, i), id: key.slice(i + 1) }; };
-const siteOf = it => it.site || sp(it.slug).site;
+const siteOf = it => it.type === 'novel' ? 'sakuranovel' : (it.site || sp(it.slug).site);
 const DEF = {
   api: ENV_API,
   theme: 'auto', accent: 'coral', density: 'm',
@@ -278,11 +278,15 @@ function get(path, ttl = 300000) {
 
 /* ---------- normalisasi data dari API ---------- */
 const coverOf = c => (S.net.imgProxy && c.coverProxy ? absUrl(c.coverProxy) : c.cover || absUrl(c.coverProxy));
-const normComic = c => ({ slug: mk(c.site || SITE, c.id), site: c.site || SITE, title: c.title || c.id, image: coverOf(c), url: c.url || '' });
+const normComic = c => ({
+  slug: mk(c.site || SITE, c.id), site: c.site || SITE, type: 'comic',
+  title: c.title || c.id, image: coverOf(c), url: c.url || '',
+  status: c.status || '', sources: Array.isArray(c.sources) ? c.sources : null, score: c.score
+});
 function normDetail(d) {
   return {
     slug: mk(d.site || SITE, d.id), site: d.site || SITE, title: d.title || d.id, image: coverOf(d), summary: d.summary || '', genres: d.genres || [],
-    status: d.status || '', url: d.url || '',
+    status: d.status || '', url: d.url || '', fallback: d.fallback || null,
     chapters: (d.chapters || []).map(c => ({ id: c.id, title: c.title || 'Chapter', number: c.number == null ? null : c.number, date: c.date || '', url: c.url || '' }))
   };
 }
@@ -293,14 +297,29 @@ function normPages(p) {
   return { title: p.title || '', imgs: useProxy ? prox : raw, alt: useProxy ? raw : (prox.length === raw.length ? prox : []) };
 }
 const api = {
-  search: (q, page = 1, site = S.site) => get(`/search?q=${enc(q)}&page=${page}${site && site !== 'all' ? '&site=' + enc(site) : ''}`).then(d => {
-    const items = (d.results || []).map(normComic).filter(i => i.slug && i.title);
-    const sites = d.sites || [];
-    const failed = sites.filter(x => !x.ok).map(x => siteName(x.site));
-    const hasNext = sites.length ? sites.some(x => x.ok && x.count >= 8) : items.length >= 10;
-    if (!items.length && sites.length && failed.length === sites.length) { const e = new ApiError(sites[0].error || 'Semua situs gagal menjawab', 502, sites[0].code || 'UPSTREAM_ERROR'); throw e; }
-    return { items, hasNext, failed };
-  }),
+  search: (q, page = 1, opts = {}) => {
+    const type = opts.type || 'comic';
+    const site = opts.site !== undefined ? opts.site : S.site;
+    const sort = opts.sort || 'relevance';
+    const params = new URLSearchParams({ q, page: String(page), type, sort, dedupe: '1' });
+    if (site && site !== 'all') params.set('site', site);
+    return get('/search?' + params.toString()).then(d => {
+      const items = (d.results || []).map(r => {
+        if (r.type === 'novel') {
+          if (!r.slug) return null;
+          return { ...normNovel(r), type: 'novel', sources: Array.isArray(r.sources) ? r.sources : null, score: r.score };
+        }
+        return normComic(r);
+      }).filter(i => i && i.title && (i.type === 'novel' ? i.rawSlug : i.slug));
+      const sites = d.sites || [];
+      const failed = sites.filter(x => !x.ok).map(x => siteName(x.site));
+      const hasNext = sites.length
+        ? sites.some(x => x.ok && (x.count || 0) >= (x.site === 'sakuranovel' ? 20 : 8))
+        : items.length >= 10;
+      if (!items.length && sites.length && failed.length === sites.length) { const e = new ApiError(sites[0].error || 'Semua situs gagal menjawab', 502, sites[0].code || 'UPSTREAM_ERROR'); throw e; }
+      return { items, hasNext, failed, meta: d.meta || null };
+    });
+  },
   comic: key => { const k = sp(key); return get(`/comics/${enc(k.id)}?site=${enc(k.site)}`, 600000).then(normDetail); },
   pages: (id, key) => get(`/chapters/${enc(id)}/pages?site=${enc(sp(key).site)}`, 1800000).then(normPages),
   sites: () => request('/sites')
@@ -597,7 +616,8 @@ const hrefRead = (slug, ch, q) => isNovelKey(slug)
 const imgTag = (src, cls = 'cimg') => src ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
 function card(it, o = {}) {
   const novel = it.type === 'novel';
-  const sub = o.sub != null ? o.sub : novel ? `${(it.chapterCount || 0).toLocaleString('id-ID')} chapter · Novel` : siteName(siteOf(it));
+  const srcCount = Array.isArray(it.sources) ? it.sources.length : 0;
+  const sub = o.sub != null ? o.sub : novel ? `${(it.chapterCount || 0).toLocaleString('id-ID')} chapter · Novel` : srcCount > 1 ? `${siteName(siteOf(it))} +${srcCount - 1}` : siteName(siteOf(it));
   return `<a class="card" href="${hrefTitle(it.slug)}" title="${esc(it.title)}">
     <div class="cover">${novel && !it.image ? novelCoverArt(it) : `<span class="ph">${esc(initialOf(it.title))}</span>${imgTag(it.image)}`}
     ${isFav(it.slug) ? `<span class="fav">${ico('heart', 18).replace('fill="none"', 'fill="currentColor"')}</span>` : ''}
@@ -737,13 +757,16 @@ async function viewHome() {
 let B = {}, moreIO;
 function viewBrowse(q) {
   navToken++;
-  B = { q: (q.get('q') || '').trim(), page: 1, items: [], hasNext: false, loading: false, sort: 'def' };
-  const recents = L.searches.length ? `<div class="chips" style="margin-bottom:16px">${L.searches.slice(0, 8).map(s => `<a class="chip" href="#/browse?q=${enc(s)}">${ico('clock', 14)}&nbsp;${esc(s)}</a>`).join('')}</div>` : '';
-  setApp(`<div class="page-h"><div><h1>Cari komik</h1><p class="sub">${B.q ? 'Hasil buat “' + esc(B.q) + '”' : 'Ketik judul yang kamu cari'}</p></div></div>
-    <div class="toolbar" style="margin-bottom:12px"><div class="seg"><a class="on" href="#/browse${B.q ? '?q=' + enc(B.q) : ''}">Komik</a><a href="#/novels${B.q ? '?q=' + enc(B.q) : ''}">Novel</a></div></div>
-    <form id="bform" class="bform"><div class="field">${ico('search', 18)}<input id="bq" type="search" value="${esc(B.q)}" placeholder="Misalnya: solo leveling" autocomplete="off"></div><button class="btn pri" type="submit">Cari</button>${B.q ? '<a class="btn" href="#/browse">Reset</a>' : ''}</form>
-    ${recents}${siteStrip()}${moodStrip()}
-    ${B.q ? `<div class="toolbar" style="margin-top:16px"><select class="sel" id="bsort" aria-label="Urutkan"><option value="def">Urutan asli</option><option value="az">Judul A–Z</option><option value="za">Judul Z–A</option></select><span class="muted" id="bcount"></span></div>
+  const type = q.get('type') === 'all' ? 'all' : 'comic';
+  B = { q: (q.get('q') || '').trim(), type, page: 1, items: [], hasNext: false, loading: false, sort: 'relevance' };
+  const typeQS = type === 'all' ? '&type=all' : '';
+  const recents = L.searches.length ? `<div class="chips" style="margin-bottom:16px">${L.searches.slice(0, 8).map(s => `<a class="chip" href="#/browse?q=${enc(s)}${typeQS}">${ico('clock', 14)}&nbsp;${esc(s)}</a>`).join('')}</div>` : '';
+  const tabs = `<div class="toolbar" style="margin-bottom:12px"><div class="seg"><a class="${type === 'comic' ? 'on' : ''}" href="#/browse${B.q ? '?q=' + enc(B.q) : ''}">Komik</a><a class="${type === 'all' ? 'on' : ''}" href="#/browse?${B.q ? 'q=' + enc(B.q) + '&' : ''}type=all">Semua</a><a href="#/novels${B.q ? '?q=' + enc(B.q) : ''}">Novel</a></div></div>`;
+  setApp(`<div class="page-h"><div><h1>${type === 'all' ? 'Cari semua' : 'Cari komik'}</h1><p class="sub">${B.q ? 'Hasil buat “' + esc(B.q) + '”' : type === 'all' ? 'Komik dan novel dalam satu daftar' : 'Ketik judul yang kamu cari'}</p></div></div>
+    ${tabs}
+    <form id="bform" class="bform"><div class="field">${ico('search', 18)}<input id="bq" type="search" maxlength="120" value="${esc(B.q)}" placeholder="${type === 'all' ? 'Cari komik atau novel…' : 'Misalnya: solo leveling'}" autocomplete="off"></div><button class="btn pri" type="submit">Cari</button>${B.q ? `<a class="btn" href="#/browse${type === 'all' ? '?type=all' : ''}">Reset</a>` : ''}</form>
+    ${recents}${type === 'comic' ? siteStrip() : ''}${moodStrip()}
+    ${B.q ? `<div class="toolbar" style="margin-top:16px"><select class="sel" id="bsort" aria-label="Urutkan"><option value="relevance">Paling relevan</option><option value="title">Judul A–Z</option><option value="za">Judul Z–A</option><option value="site">Sumber</option>${type === 'all' ? '<option value="type">Tipe</option>' : ''}</select><span class="muted" id="bcount"></span></div>
     <div id="bres">${skelGrid(12)}</div><div id="bmore" style="text-align:center;margin-top:26px"></div>`
       : '<div class="state" style="margin-top:20px"><h3>Mau nyari apa?</h3><p>Ketik judul di kolom atas, atau ketuk salah satu kata kunci di atas buat mulai jelajah.</p></div>'}`);
   if (B.q) { pushSearch(B.q); loadBrowse(true); }
@@ -754,7 +777,11 @@ async function loadBrowse(first) {
   b.loading = true;
   const more = $('#bmore'); if (more && !first) more.innerHTML = '<span class="muted">Memuat…</span>';
   try {
-    const r = await api.search(b.q, b.page);
+    const r = await api.search(b.q, b.page, {
+      type: b.type,
+      site: b.type === 'all' ? 'all' : S.site,
+      sort: b.sort === 'za' ? 'title' : b.sort === 'type' ? 'relevance' : b.sort,
+    });
     if (b !== B) return;
     const seen = new Set(b.items.map(i => i.slug));
     const add = r.items.filter(i => !seen.has(i.slug));
@@ -770,10 +797,13 @@ async function loadBrowse(first) {
 }
 function renderBrowse() {
   let list = B.items.slice();
-  if (B.sort === 'az') list.sort((a, b) => a.title.localeCompare(b.title, 'id'));
+  if (B.sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title, 'id'));
   if (B.sort === 'za') list.sort((a, b) => b.title.localeCompare(a.title, 'id'));
-  $('#bres').innerHTML = list.length ? `<div class="grid">${list.map(i => card(i)).join('')}</div>` : '<div class="state"><h3>Hmm, kosong</h3><p>Nggak ada judul yang cocok. Coba kata kunci lain, misalnya sebagian judulnya saja.</p></div>';
-  $('#bcount').textContent = list.length + ' judul' + (B.failed && B.failed.length ? ' · gagal: ' + B.failed.join(', ') : '');
+  if (B.sort === 'site') list.sort((a, b) => siteOf(a).localeCompare(siteOf(b), 'id') || a.title.localeCompare(b.title, 'id'));
+  if (B.sort === 'type') list.sort((a, b) => a.type.localeCompare(b.type, 'id') || (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, 'id'));
+  const kinds = B.type === 'all' ? 'hasil' : 'judul';
+  $('#bres').innerHTML = list.length ? `<div class="grid">${list.map(i => card(i)).join('')}</div>` : `<div class="state"><h3>Hmm, kosong</h3><p>Nggak ada ${kinds} yang cocok. Coba kata kunci lain, misalnya sebagian judulnya saja.</p></div>`;
+  $('#bcount').textContent = list.length + ' ' + kinds + (B.failed && B.failed.length ? ' · gagal: ' + B.failed.join(', ') : '');
   const more = $('#bmore');
   more.innerHTML = B.hasNext ? '<button class="btn" data-act="more">Muat lagi</button>' : (B.items.length ? '<span class="muted">Udah sampai ujung daftar</span>' : '');
   if (moreIO) moreIO.disconnect();
@@ -796,6 +826,7 @@ async function viewTitle(slug) {
     <div class="dh"><div class="dcover"><span style="position:absolute;inset:0;display:grid;place-items:center;font:800 56px var(--f-display);opacity:.3">${esc(d.title.charAt(0).toUpperCase())}</span>${imgTag(d.image, '')}</div>
     <div class="dinfo"><h1>${esc(d.title)}</h1>
     <div class="pills">${d.status ? `<span class="pill">${esc(d.status)}</span>` : ''}<span class="pill">${esc(siteName(d.site))}</span><span class="pill">${d.chapters.length} chapter</span></div>
+    ${d.fallback && d.fallback.used ? `<p class="muted" style="margin:8px 0 0;font-size:13px">Sumber dialihkan${Array.isArray(d.fallback.requested) && d.fallback.requested.length ? ' dari ' + esc(d.fallback.requested.map(siteName).join(', ')) : ''} ke ${esc(siteName(d.site))}.</p>` : ''}
     ${d.genres.length ? `<div class="chips">${d.genres.map(g => `<a class="chip" href="#/browse?q=${enc(g)}">${esc(g)}</a>`).join('')}</div>` : ''}
     <div class="acts" id="dacts"></div></div></div></div>
     ${d.summary ? `<section class="syn clamp" id="syn"><div><h2>Ceritanya tentang apa?</h2><p>${esc(d.summary)}</p>${d.summary.length > 280 ? '<button class="linkbtn" data-act="syn">Baca selengkapnya</button>' : ''}</div></section>` : ''}
@@ -936,7 +967,7 @@ function viewSettings() {
   <section class="panel"><h2>Batas request</h2><p>API kamu membatasi request per menit per IP. Lembar punya antrian sendiri supaya tidak kena blokir.</p>
     <div class="prow"><span class="lb">Batas per menit<small>Bawaan API: 120 (RATE_LIMIT di .env). Disarankan sedikit di bawahnya</small></span><div style="display:flex;gap:10px;align-items:center">${range('net.limit', 10, 120, 1)}<b id="limOut" style="min-width:30px">${S.net.limit}</b></div></div>
     <div class="prow" style="display:block"><span class="lb">Pemakaian sekarang</span><div class="meter" id="meter"><b></b></div><div class="status" id="meterTxt"></div></div>
-    <div class="prow" style="display:block"><span class="lb">Apa maksudnya?</span><p style="margin:6px 0 0;color:var(--muted);font-size:14px">Kalau kebanyakan request dalam satu menit, API membalas error 429 sampai jendela waktunya lewat. Satu halaman biasanya cuma 1–4 request. Gambar chapter lewat <code>/api/image</code> tidak dihitung. Hasil pencarian dan detail juga disimpan sementara (5–10 menit), jadi membuka halaman yang sama berulang tidak memakan kuota.</p></div></section>
+    <div class="prow" style="display:block"><span class="lb">Apa maksudnya?</span><p style="margin:6px 0 0;color:var(--muted);font-size:14px">Kalau kebanyakan request dalam satu menit, API membalas error 429 sampai jendela waktunya lewat. Satu halaman biasanya cuma 1–4 request. Gambar chapter lewat <code>/api/image</code> tidak dihitung. Hasil pencarian dan detail disimpan sementara oleh API (TTL + stale-while-revalidate), jadi membuka halaman yang sama berulang tidak memakan kuota. Kalau satu sumber komik sedang bermasalah, API otomatis mencoba sumber lain.</p></div></section>
   <section class="panel"><h2>Pembaca komik</h2><p>Bawaan untuk semua chapter, bisa diubah juga pas lagi baca.</p>
     <div class="prow"><span class="lb">Mode baca</span>${seg('rd.mode', [['scroll', 'Webtoon'], ['rtl', 'Manga ←'], ['ltr', 'Halaman →']])}</div>
     <div class="prow"><span class="lb">Lebar gambar</span>${seg('rd.width', [['s', 'Sempit'], ['m', 'Sedang'], ['l', 'Lebar'], ['f', 'Penuh']])}</div>
@@ -992,7 +1023,7 @@ async function diagFetch(path) {
     return {
       ms: Math.round(performance.now() - t0), status: r.status, bytes: text.length,
       json: Boolean(j && typeof j === 'object' && 'success' in j),
-      code: j && j.code, error: j && j.error,
+      code: j && j.code, error: j && j.error, data: j && j.data,
     };
   } catch (e) {
     return { ms: Math.round(performance.now() - t0), error: e && e.name === 'AbortError' ? 'timeout 15 dtk' : String(e && e.message) };
@@ -1019,8 +1050,28 @@ async function runDiag() {
   lines.push(`service work : ${sw} · online ${navigator.onLine ? 'ya' : 'tidak'}`);
   el.textContent = lines.join('\n') + '\n\nMengukur…';
 
+  const cache = await diagFetch('/cache');
+  lines.push('');
+  if (cache.error) {
+    lines.push(`[langsung] cache (/cache)\n  GAGAL setelah ${cache.ms} ms · ${cache.error}`);
+  } else if (cache.json && cache.data) {
+    const fmt = (name, s) => {
+      if (!s) return `  ${name.padEnd(5)}: -`;
+      const hr = s.hitRate == null ? '' : ` · hit ${Math.round(s.hitRate * 100)}%`;
+      return `  ${name.padEnd(5)}: ${s.size}/${s.max || '?'} entri · hit ${s.hits} · stale ${s.staleHits || 0} · miss ${s.misses}${hr}`;
+    };
+    lines.push('[langsung] cache (/cache)');
+    lines.push(fmt('http', cache.data.http));
+    lines.push(fmt('komik', cache.data.comics));
+    lines.push(fmt('novel', cache.data.novel));
+  } else {
+    lines.push(`[langsung] cache (/cache)\n  HTTP ${cache.status} · JSON ${cache.json ? 'ya' : 'TIDAK'}${cache.code ? ' · ' + cache.code : ''}`);
+  }
+  el.textContent = lines.join('\n');
+
   const endpoints = [
     ['/sites', 'sites'],
+    ['/search?q=solo&type=all&limit=1', 'advanced search'],
     ['/novels?limit=1&sort=popular', 'novels list'],
     ['/novels/release-that-witch', 'novel detail'],
     ['/novels/release-that-witch/chapters?page=1&limit=50&order=desc', 'novel chapters'],
@@ -1662,7 +1713,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('submit', e => {
   if (e.target.id === 'gs') { e.preventDefault(); const q = $('#gq').value.trim(); if (q) { location.hash = `#/browse?q=${enc(q)}`; $('#gq').blur(); } }
-  else if (e.target.id === 'bform') { e.preventDefault(); const q = $('#bq').value.trim(); location.hash = q ? `#/browse?q=${enc(q)}` : '#/browse'; }
+  else if (e.target.id === 'bform') { e.preventDefault(); const q = $('#bq').value.trim(); const all = B && B.type === 'all' ? '&type=all' : ''; location.hash = q ? `#/browse?q=${enc(q)}${all}` : `#/browse${all ? '?type=all' : ''}`; }
   else if (e.target.id === 'nform') { e.preventDefault(); const q = $('#nq').value.trim(); location.hash = q ? `#/novels?q=${enc(q)}` : '#/novels'; }
 });
 function pushSearch(q) { L.searches = [q, ...L.searches.filter(x => x !== q)].slice(0, 12); saveL(); }
