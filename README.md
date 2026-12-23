@@ -4,8 +4,8 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Web buat baca **komik dan novel** dalam satu tempat. Tampilannya sengaja dibuat tenang: rak komik
-yang rapi, rak novel dengan sampul generatif, dan pembaca novel dengan tipografi yang enak buat
-dibaca lama.
+yang rapi, rak novel dengan sampul cover (plus fallback generatif), dan pembaca novel dengan
+tipografi yang enak buat dibaca lama.
 
 Lembar adalah frontend Vite yang mengambil data dari
 [Komik & Novel API](https://github.com/Panz-08/komik-api-pengembangan). Tidak ada database.
@@ -17,8 +17,10 @@ di server. Jadi API key tidak ikut ke bundle JavaScript atau DevTools.
 ## Fitur
 
 - **Komik** - cari lintas situs, detail komik, daftar chapter, dan pembaca webtoon/manga.
-- **Pencarian gabungan** - tab **Semua** menggabungkan hasil komik dan novel dalam satu daftar,
-  dengan skor relevansi dan penggabungan judul yang sama dari beberapa sumber.
+- **Pencarian gabungan & lanjutan** - tab **Semua** menggabungkan hasil komik dan novel dalam
+  satu daftar, dengan skor relevansi dan penggabungan judul yang sama dari beberapa sumber.
+  Filter genre lengkap (bisa pilih banyak, mode salah satu/semua) tersedia di pencarian komik,
+  novel, dan tab Semua, bersama filter sumber dan urutan.
 - **Fallback sumber** - kalau satu sumber komik sedang bermasalah, API otomatis mencoba sumber
   aktif lain. Lembar menampilkan sumber yang akhirnya dipakai di halaman detail.
 - **Novel** - rak novel populer, update chapter terbaru, pencarian, detail novel, dan daftar chapter.
@@ -57,15 +59,21 @@ paragraf biasa. Pembaca novel di Lembar menampilkan teks itu dengan tipografi ya
 lengkap dengan penanda, daftar chapter, dan tombol **Buka di Sakuranovel** kalau kamu mau
 membacanya langsung di sumber. Teks tetap milik penulis dan penerjemahnya.
 
-Sampul novel juga tidak tersedia dari API. Lembar membuat sampul generatif dari judul dan jumlah
-chapter, jadi tiap novel tetap punya identitas visual tanpa gambar palsu.
+Sampul novel diambil dari endpoint cover API (`/api/novels/cover/:slug`). Kalau cover asli tidak
+bisa diambil dari sumber, API mengirim sampul SVG generatif yang deterministik; Lembar juga
+menyimpan sampul generatif di belakang gambar sebagai fallback kalau gambar gagal dimuat.
 
 ## Integrasi dengan API
 
 Lembar memakai endpoint API versi terbaru:
 
-- `GET /api/search?q=&type=comic|novel|all&site=&sort=relevance|title|site|type&dedupe=1`
+- `GET /api/search?q=&type=comic|novel|all&site=&genres=&genreMode=any|all&sort=relevance|title|site|type&dedupe=1`
   untuk tab **Cari** dan **Semua**. Hasil novel dan komik dinormalisasi ke bentuk kartu yang sama.
+  `genres` berisi satu atau beberapa genre dipisah koma; `genreMode=all` mewajibkan semua genre cocok.
+- `GET /api/novels?page=&limit=&sort=popular|newest|title&q=&genres=&genreMode=any|all` untuk rak
+  novel dan pencarian novel dengan filter genre.
+- `GET /api/novels/cover/:slug` untuk sampul novel (publik, tanpa API key; fallback SVG bila
+  cover asli tidak tersedia) dan `GET /api/genres` untuk katalog genre kanonis.
 - `GET /api/comics/:slug?site=` dan `GET /api/chapters/:chapterId/pages?site=`. `site` boleh
   kosong; API akan mendeteksi sumber pemilik chapter atau melakukan fallback.
 - `GET /api/cache` untuk statistik cache. Halaman **Diagnosa** menampilkan hitungan

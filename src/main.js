@@ -29,6 +29,10 @@ const novelCoverArt = (it = {}, cls = '', label = '') => {
   const small = label || (it.chapterCount ? Number(it.chapterCount).toLocaleString('id-ID') + ' bab' : 'Sakuranovel');
   return `<span class="nart ${cls}" style="--h:${hueOf(it.title || it.slug || 'novel')}"><em>Novel</em><b>${esc(initialOf(it.title))}</b><small>${esc(small)}</small></span>`;
 };
+// Cover asli novel ditaruh di atas sampul generatif; kalau gambar gagal dimuat
+// (file rusak/jaringan), sampul generatif tetap terlihat sebagai fallback.
+const novelCoverInner = (it = {}, cls = '', label = '') =>
+  (it && it.image ? novelCoverArt(it, cls, label) + imgTag(it.image) : novelCoverArt(it, cls, label));
 const cleanChapterTitle = (title, series) => {
   let t = String(title || '').trim();
   if (series) t = t.replace(new RegExp('^\\s*' + reEsc(series) + '\\s*(?:[–—:\\-]\\s*)?', 'i'), '');
@@ -281,7 +285,8 @@ const coverOf = c => (S.net.imgProxy && c.coverProxy ? absUrl(c.coverProxy) : c.
 const normComic = c => ({
   slug: mk(c.site || SITE, c.id), site: c.site || SITE, type: 'comic',
   title: c.title || c.id, image: coverOf(c), url: c.url || '',
-  status: c.status || '', sources: Array.isArray(c.sources) ? c.sources : null, score: c.score
+  status: c.status || '', genres: Array.isArray(c.genres) ? c.genres : [],
+  sources: Array.isArray(c.sources) ? c.sources : null, score: c.score
 });
 function normDetail(d) {
   return {
@@ -296,13 +301,24 @@ function normPages(p) {
   const useProxy = S.net.imgProxy && prox.length === raw.length;
   return { title: p.title || '', imgs: useProxy ? prox : raw, alt: useProxy ? raw : (prox.length === raw.length ? prox : []) };
 }
+function parseGenreListParam(value) {
+  return String(value || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 20);
+}
+function parseGenreModeParam(q) {
+  return String(q.get('genreMode') || q.get('genre_mode') || 'any').toLowerCase() === 'all' ? 'all' : 'any';
+}
 const api = {
   search: (q, page = 1, opts = {}) => {
     const type = opts.type || 'comic';
     const site = opts.site !== undefined ? opts.site : S.site;
     const sort = opts.sort || 'relevance';
+    const genres = Array.isArray(opts.genres) ? opts.genres.filter(Boolean) : parseGenreListParam(opts.genres);
     const params = new URLSearchParams({ q, page: String(page), type, sort, dedupe: '1' });
     if (site && site !== 'all') params.set('site', site);
+    if (genres.length) {
+      params.set('genres', genres.join(','));
+      if (opts.genreMode === 'all') params.set('genreMode', 'all');
+    }
     return get('/search?' + params.toString()).then(d => {
       const items = (d.results || []).map(r => {
         if (r.type === 'novel') {
@@ -334,7 +350,10 @@ function ascChapters(chs) {
 
 /* ---------- normalisasi data novel ---------- */
 const normNovel = n => ({
-  slug: nk(n.slug), rawSlug: n.slug, title: n.title || n.slug, type: 'novel', image: '',
+  slug: nk(n.slug), rawSlug: n.slug, title: n.title || n.slug, type: 'novel',
+  // Endpoint cover stabil dari API (selalu mengembalikan gambar; fallback SVG).
+  image: n.cover ? absUrl(n.cover) : coverOf(n),
+  genres: Array.isArray(n.genres) ? n.genres : (n.genre ? String(n.genre).split(',').map(x => x.trim()).filter(Boolean) : []),
   chapterCount: Number(n.chapterCount) || 0, source: n.source || 'Sakuranovel',
   url: n.url || '', description: n.description || '',
   firstChapter: n.firstChapter ? normNovelChapter(n.firstChapter) : null,
@@ -342,7 +361,10 @@ const normNovel = n => ({
 });
 function normNovelChapter(c) {
   if (!c) return null;
-  const series = c.series ? { id: c.series.id, slug: c.series.slug, title: c.series.title || c.series.name || '', url: c.series.url || '' } : null;
+  const series = c.series ? {
+    id: c.series.id, slug: c.series.slug, title: c.series.title || c.series.name || '',
+    url: c.series.url || '', cover: c.series.cover || c.series.coverProxy || ''
+  } : null;
   return {
     id: c.id, slug: c.slug || '', title: c.title || 'Chapter', number: c.chapterNumber == null ? null : Number(c.chapterNumber),
     date: c.publishedAt || '', updatedAt: c.updatedAt || '', series,
@@ -354,9 +376,17 @@ function normNovelChapter(c) {
   };
 }
 const nApi = {
-  list: ({ page = 1, limit = 20, sort = 'popular', q = '' } = {}) =>
-    get(`/novels?page=${page}&limit=${limit}&sort=${enc(sort)}${q ? '&q=' + enc(q) : ''}`, 300000)
-      .then(d => ({ items: (d.items || []).map(normNovel), pagination: d.pagination || {} })),
+  list: ({ page = 1, limit = 20, sort = 'popular', q = '', genres = [], genreMode = 'any' } = {}) => {
+    const params = new URLSearchParams({ page: String(page), limit: String(limit), sort });
+    if (q) params.set('q', q);
+    const list = Array.isArray(genres) ? genres.filter(Boolean) : parseGenreListParam(genres);
+    if (list.length) {
+      params.set('genres', list.join(','));
+      if (genreMode === 'all') params.set('genreMode', 'all');
+    }
+    return get(`/novels?${params.toString()}`, 300000)
+      .then(d => ({ items: (d.items || []).map(normNovel), pagination: d.pagination || {} }));
+  },
   latest: ({ page = 1, limit = 20 } = {}) =>
     get(`/novels/latest?page=${page}&limit=${limit}`, 120000)
       .then(d => ({ items: (d.items || []).map(normNovelChapter), pagination: d.pagination || {} })),
@@ -380,8 +410,9 @@ function novelUpdateRow(ch) {
   const title = cleanChapterTitle(ch.title, series.title);
   const slug = series.slug || '';
   const href = slug ? `#/novel/${enc(slug)}/${enc(ch.id)}` : '#/novels';
+  const cover = series.cover ? absUrl(series.cover) : '';
   return `<a class="nupd" href="${href}">
-    <span class="art">${novelCoverArt({ title: series.title || title, chapterCount: 0 }, 'sm', ch.number ? 'Ch. ' + ch.number : 'Baru')}</span>
+    <span class="art">${novelCoverInner({ title: series.title || title, slug, image: cover, chapterCount: 0 }, 'sm', ch.number ? 'Ch. ' + ch.number : 'Baru')}</span>
     <span class="tx"><b>${esc(series.title || 'Novel')}</b><span>${esc(title)}</span><em>${esc(shortDate(ch.date))}</em></span>
     <span class="go">${ico('right', 16)}</span></a>`;
 }
@@ -390,7 +421,7 @@ function novelHeroHTML(items) {
   return `<div class="hero nhero" id="hero">${items.map((it, i) => {
     const h = hueOf(it.title);
     return `<div class="slide ${i === 0 ? 'on' : ''}"><div class="hero-bg" style="background:radial-gradient(120% 120% at 82% 6%, hsl(${h} 72% 52% / .72), transparent 62%), linear-gradient(158deg, hsl(${h} 55% 22%), #101218 72%)"></div>
-    <div class="hero-in"><div class="hc">${novelCoverArt(it, 'big')}</div><div style="min-width:0">
+    <div class="hero-in"><div class="hc">${novelCoverInner(it, 'big')}</div><div style="min-width:0">
     <span class="kick">${kicks[i % kicks.length]}</span><h2>${esc(it.title)}</h2>
     <div class="meta"><span>Novel</span><span>${Number(it.chapterCount).toLocaleString('id-ID')} chapter</span><span>Sakuranovel</span></div>
     <a class="btn pri" href="${hrefTitle(it.slug)}">${ico('book', 18)} Lihat novel</a></div></div></div>`;
@@ -400,23 +431,29 @@ function novelHeroHTML(items) {
 async function viewNovels(q) {
   const my = ++navToken;
   const query = String(q.get('q') || '').trim();
-  const sort = q.get('sort') || 'popular';
+  const rawSort = q.get('sort') || 'popular';
+  const sort = ['popular', 'newest', 'title'].includes(rawSort) ? rawSort : 'popular';
+  const genres = parseGenreListParam(q.get('genres') || q.get('genre'));
+  const genreMode = parseGenreModeParam(q);
   const sortOpt = (v, l) => `<option value="${v}" ${sort === v ? 'selected' : ''}>${l}</option>`;
   const tabs = `<div class="toolbar" style="margin-bottom:12px"><div class="seg"><a href="#/browse${query ? '?q=' + enc(query) : ''}">Komik</a><a class="on" href="#/novels${query ? '?q=' + enc(query) : ''}">Novel</a></div></div>`;
-  const form = `<form id="nform" class="bform"><div class="field">${ico('search', 18)}<input id="nq" type="search" value="${esc(query)}" placeholder="Cari judul novel…" autocomplete="off"></div><button class="btn pri" type="submit">Cari</button>${query ? '<a class="btn" href="#/novels">Reset</a>' : ''}</form>`;
+  const form = `<form id="nform" class="bform"><div class="field">${ico('search', 18)}<input id="nq" type="search" value="${esc(query)}" placeholder="Cari judul novel…" autocomplete="off"></div><button class="btn pri" type="submit">Cari</button>${query ? '<a class="btn" href="#/novels">Reset</a>' : ''}</form>
+    ${genreFilterHTML(genres, genreMode)}`;
   if (query) {
-    setApp(`<div class="page-h"><div><h1>Novel</h1><p class="sub">Hasil buat “${esc(query)}”</p></div></div>${tabs}${form}
+    setApp(`<div class="page-h"><div><h1>Novel</h1><p class="sub">Hasil buat “${esc(query)}”${genres.length ? ' · filter genre aktif' : ''}</p></div></div>${tabs}${form}
       <div class="toolbar"><select class="sel" id="nsort" aria-label="Urutkan novel">${sortOpt('popular', 'Paling populer')}${sortOpt('newest', 'Terbaru')}${sortOpt('title', 'Judul A–Z')}</select><span class="muted" id="ncount"></span></div>
       <div id="nres">${skelGrid(12)}</div>`);
     try {
-      const r = await withDeadline(nApi.list({ q: query, limit: 30, sort }), 20000);
+      const r = await withDeadline(nApi.list({ q: query, limit: 30, sort, genres, genreMode }), 20000);
       if (my !== navToken) return;
-      $('#nres').innerHTML = r.items.length ? novelGrid(r.items) : `<div class="state"><h3>Belum ketemu</h3><p>Nggak ada novel yang cocok dengan “${esc(query)}”. Coba kata kunci lain atau cek ejaannya.</p><a class="btn pri" href="#/novels">Jelajahi rak novel</a></div>`;
+      $('#nres').innerHTML = r.items.length ? novelGrid(r.items) : `<div class="state"><h3>Belum ketemu</h3><p>${genres.length ? `Nggak ada novel bergenre ${esc(genres.join(genreMode === 'all' ? ' + ' : ' / '))} yang cocok dengan “${esc(query)}”. Coba longgarkan filter genrenya.` : `Nggak ada novel yang cocok dengan “${esc(query)}”. Coba kata kunci lain atau cek ejaannya.`}</p><a class="btn pri" href="#/novels">Jelajahi rak novel</a></div>`;
       const c = $('#ncount'); if (c) c.textContent = r.items.length + ' judul';
     } catch (e) { if (my === navToken) $('#nres').innerHTML = errorBlock(e); }
     return;
   }
-  const popTitle = sort === 'newest' ? 'Novel terbaru' : sort === 'title' ? 'Semua novel' : 'Novel populer';
+  const popTitle = genres.length
+    ? (genreMode === 'all' ? 'Novel dengan semua genre' : 'Novel sesuai genre')
+    : sort === 'newest' ? 'Novel terbaru' : sort === 'title' ? 'Semua novel' : 'Novel populer';
   setApp(`<div class="page-h"><div><h1>Rak novel</h1><p class="sub">Cerita panjang buat dibaca pelan-pelan.</p></div>
     <select class="sel" id="nsort" aria-label="Urutkan novel">${sortOpt('popular', 'Paling populer')}${sortOpt('newest', 'Terbaru')}${sortOpt('title', 'Judul A–Z')}</select></div>${tabs}${form}
     <div id="nheroBox"><div class="sk" style="height:330px;border-radius:28px"></div></div>
@@ -424,7 +461,7 @@ async function viewNovels(q) {
     <section class="sec"><div class="sec-h"><h2>${popTitle}</h2><a class="more" href="#/novels?sort=popular">Lihat semua ${ico('right', 16)}</a></div><div id="npop">${skelGrid(12)}</div></section>
     <section class="sec" id="ngenres"></section>`);
   const [popR, latestR, genresR] = await Promise.allSettled([
-    withDeadline(nApi.list({ limit: 14, sort }), 20000),
+    withDeadline(nApi.list({ limit: 14, sort, genres, genreMode }), 20000),
     withDeadline(nApi.latest({ limit: 12 }), 20000),
     withDeadline(nApi.genres({ limit: 24 }), 20000)
   ]);
@@ -433,7 +470,7 @@ async function viewNovels(q) {
     if (popR.status === 'fulfilled') {
       const heroItems = popR.value.items.filter(n => n.title).slice(0, 4);
       $('#nheroBox').innerHTML = heroItems.length ? novelHeroHTML(heroItems) : '';
-      $('#npop').innerHTML = popR.value.items.length ? novelGrid(popR.value.items) : '<div class="state"><p style="margin:0">Belum ada novel.</p></div>';
+      $('#npop').innerHTML = popR.value.items.length ? novelGrid(popR.value.items) : `<div class="state"><p style="margin:0">${genres.length ? 'Belum ada novel yang cocok dengan filter genre ini.' : 'Belum ada novel.'}</p></div>`;
       startHero();
     } else {
       $('#nheroBox').innerHTML = '';
@@ -442,8 +479,8 @@ async function viewNovels(q) {
     $('#nlatest').innerHTML = latestR.status === 'fulfilled'
       ? (latestR.value.items.length ? latestR.value.items.slice(0, 12).map(novelUpdateRow).join('') : '<div class="state"><p style="margin:0">Belum ada update chapter.</p></div>')
       : errorBlock(latestR.reason);
-    const genres = genresR.status === 'fulfilled' ? genresR.value : [];
-    $('#ngenres').innerHTML = genres.length ? `<div class="sec-h"><h2>Genre populer</h2><span class="muted" style="font-size:13px">dari Sakuranovel</span></div><div class="chips">${genres.map(g => `<a class="chip" href="${esc(g.url)}" target="_blank" rel="noopener" title="Buka genre ${esc(g.name)} di Sakuranovel">${esc(g.name)} <span class="muted">${g.count}</span></a>`).join('')}</div>` : '';
+    const novelGenres = genresR.status === 'fulfilled' ? genresR.value : [];
+    $('#ngenres').innerHTML = novelGenres.length ? `<div class="sec-h"><h2>Genre populer</h2><span class="muted" style="font-size:13px">dari Sakuranovel</span></div><div class="chips">${novelGenres.map(g => `<a class="chip" href="#/novels?genre=${enc(g.name)}" title="Filter novel genre ${esc(g.name)}">${esc(g.name)} <span class="muted">${g.count}</span></a>`).join('')}</div>` : '';
   } catch (e) {
     // Kalau ada data rusak yang bikin render gagal, tetap tampilkan error,
     // jangan tinggalkan skeleton di layar.
@@ -461,9 +498,10 @@ async function viewNovelDetail(rawSlug) {
   const h = L.hist[N.key];
   const first = d.firstChapter, latest = d.latestChapter;
   setApp(`<div class="dwrap nvdwrap" style="--h:${hueOf(d.title)}"><div class="dbanner nvbanner"><i></i></div>
-    <div class="dh"><div class="dcover">${novelCoverArt(d, 'big')}</div>
+    <div class="dh"><div class="dcover">${novelCoverInner(d, 'big')}</div>
     <div class="dinfo"><h1>${esc(d.title)}</h1><p class="alt">Novel · ${esc(d.source)}</p>
     <div class="pills"><span class="pill">Novel</span><span class="pill">${Number(d.chapterCount).toLocaleString('id-ID')} chapter</span><span class="pill">Sakuranovel</span></div>
+    ${d.genres && d.genres.length ? `<div class="chips" style="margin:0 0 12px">${d.genres.map(g => `<a class="chip" href="#/novels?genre=${enc(g)}" title="Filter novel genre ${esc(g)}">${esc(g)}</a>`).join('')}</div>` : ''}
     <div class="acts" id="ndacts"></div></div></div></div>
     <section class="syn nvabout"><div><h2>Tentang novel ini</h2>${d.description ? `<p>${esc(d.description)}</p>` : ''}
       <div class="nfacts">
@@ -480,7 +518,7 @@ async function viewNovelDetail(rawSlug) {
   loadNovelChapters(true);
 }
 function novelItem() {
-  return { slug: N.key, title: N.d.title, image: '', type: 'novel', chapterCount: N.d.chapterCount };
+  return { slug: N.key, title: N.d.title, image: N.d.image || '', type: 'novel', chapterCount: N.d.chapterCount, genres: N.d.genres || [] };
 }
 function renderNovelActions() {
   const el = $('#ndacts'); if (!el || !N) return;
@@ -619,7 +657,7 @@ function card(it, o = {}) {
   const srcCount = Array.isArray(it.sources) ? it.sources.length : 0;
   const sub = o.sub != null ? o.sub : novel ? `${(it.chapterCount || 0).toLocaleString('id-ID')} chapter · Novel` : srcCount > 1 ? `${siteName(siteOf(it))} +${srcCount - 1}` : siteName(siteOf(it));
   return `<a class="card" href="${hrefTitle(it.slug)}" title="${esc(it.title)}">
-    <div class="cover">${novel && !it.image ? novelCoverArt(it) : `<span class="ph">${esc(initialOf(it.title))}</span>${imgTag(it.image)}`}
+    <div class="cover">${novel ? novelCoverInner(it) : `<span class="ph">${esc(initialOf(it.title))}</span>${imgTag(it.image)}`}
     ${isFav(it.slug) ? `<span class="fav">${ico('heart', 18).replace('fill="none"', 'fill="currentColor"')}</span>` : ''}
     ${o.progress != null && !novel ? `<i class="bar"><b style="width:${Math.max(3, Math.round(o.progress * 100))}%"></b></i>` : ''}</div>
     <div class="ct">${esc(it.title)}</div>${sub ? `<div class="cm">${esc(sub)}</div>` : ''}</a>`;
@@ -627,7 +665,7 @@ function card(it, o = {}) {
 // Isi gambar kecil buat baris pustaka/riwayat.
 function thumbInner(item) {
   if (!item) return '';
-  if (item.type === 'novel' && !item.image) return novelCoverArt(item, 'sm');
+  if (item.type === 'novel') return novelCoverInner(item, 'sm');
   return item.image ? `<img src="${esc(item.image)}" alt="" referrerpolicy="no-referrer" loading="lazy">` : '';
 }
 const skelGrid = n => `<div class="grid">${Array.from({ length: n }, () => '<div><div class="sk" style="aspect-ratio:3/4;border-radius:18px"></div><div class="sk" style="height:12px;margin-top:10px;width:90%"></div><div class="sk" style="height:10px;margin-top:6px;width:55%"></div></div>').join('')}</div>`;
@@ -638,6 +676,89 @@ function errorBlock(e) {
     <div class="acts"><button class="btn pri" data-act="retry">${ico('refresh', 18)} Coba lagi</button><a class="btn" href="#/settings">Buka Setelan</a></div></div>`;
 }
 const seg = (path, opts) => `<div class="seg" data-set="${path}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(getPath(S, path)) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+
+/* ---------- filter genre (advanced search) ---------- */
+// Katalog darurat kalau /api/genres belum tersedia (mis. API versi lama).
+const FALLBACK_GENRES = [
+  'Action', 'Adult', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Gender Bender',
+  'Harem', 'Historical', 'Horror', 'Isekai', 'Josei', 'Martial Arts', 'Mature', 'Mecha',
+  'Military', 'Music', 'Mystery', 'Psychological', 'Romance', 'School Life', 'Sci-Fi',
+  'Seinen', 'Shoujo', 'Shounen', 'Slice of Life', 'Smut', 'Sports', 'Supernatural',
+  'Tragedy', 'Wuxia', 'Xianxia', 'Xuanhuan'
+];
+let GENRE_CATALOG = FALLBACK_GENRES.slice();
+let genreCatalogTried = false;
+function loadGenreCatalog() {
+  if (genreCatalogTried) return;
+  genreCatalogTried = true;
+  get('/genres', 3600000)
+    .then(d => {
+      const names = ((d && d.items) || []).map(x => (typeof x === 'string' ? x : x && x.name)).filter(Boolean);
+      if (names.length) GENRE_CATALOG = names;
+    })
+    .catch(() => { /* pakai daftar darurat */ });
+}
+function genreFilterHTML(selected = [], mode = 'any') {
+  loadGenreCatalog();
+  const picked = new Set(selected.map(x => String(x).toLowerCase()));
+  const count = selected.length;
+  return `<details class="gen" id="genreBox"${count ? ' open' : ''}>
+    <summary>Filter genre <span class="muted" id="gcount" style="font-weight:500">${count ? count + ' dipilih' : '(bisa pilih banyak)'}</span></summary>
+    <div class="toolbar" style="margin:12px 0 2px">
+      <span class="muted" style="font-size:13px">Tampilkan yang cocok</span>
+      <div class="seg"><button type="button" data-act="gmode" data-v="any" class="${mode === 'all' ? '' : 'on'}">salah satu</button><button type="button" data-act="gmode" data-v="all" class="${mode === 'all' ? 'on' : ''}">semua</button></div>
+      <button class="btn sm pri" type="button" data-act="gapply">${ico('check', 15)} Terapkan</button>
+      <button class="btn sm" type="button" data-act="gclear">Bersihkan</button>
+    </div>
+    <div class="chips">${GENRE_CATALOG.map(g => `<button type="button" class="chip${picked.has(g.toLowerCase()) ? ' on' : ''}" data-act="gpick" data-g="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+  </details>`;
+}
+function hashUrl(segments, params) {
+  const qs = params.toString();
+  return '#/' + segments.map(enc).join('/') + (qs ? '?' + qs : '');
+}
+function buildBrowseParams({ q = '', type = 'comic', site = 'all', genres = [], genreMode = 'any', sort = 'relevance' } = {}) {
+  const p = new URLSearchParams();
+  if (q) p.set('q', q);
+  if (type === 'all') p.set('type', 'all');
+  if (site && site !== 'all') p.set('site', site);
+  if (genres && genres.length) {
+    p.set('genres', genres.join(','));
+    if (genreMode === 'all') p.set('genreMode', 'all');
+  }
+  if (sort && sort !== 'relevance') p.set('sort', sort);
+  return p.toString();
+}
+function buildNovelParams({ q = '', genres = [], genreMode = 'any', sort = 'popular' } = {}) {
+  const p = new URLSearchParams();
+  if (q) p.set('q', q);
+  if (genres && genres.length) {
+    p.set('genres', genres.join(','));
+    if (genreMode === 'all') p.set('genreMode', 'all');
+  }
+  if (sort && sort !== 'popular') p.set('sort', sort);
+  return p.toString();
+}
+function applyGenrePick(genres, mode) {
+  const { seg: routeSeg, q } = parseHash();
+  const params = new URLSearchParams(q);
+  params.delete('genre');
+  params.delete('genre_mode');
+  if (genres.length) {
+    params.set('genres', genres.join(','));
+    if (mode === 'all') params.set('genreMode', 'all'); else params.delete('genreMode');
+  } else {
+    params.delete('genres'); params.delete('genreMode');
+  }
+  // Simpan sort browse yang sedang aktif agar tidak hilang saat filter diganti.
+  if (routeSeg[0] === 'browse' && typeof B !== 'undefined' && B && B.sort) {
+    if (B.sort === 'relevance') params.delete('sort'); else params.set('sort', B.sort);
+  }
+  location.hash = hashUrl(routeSeg, params);
+}
+function selectedGenresFromBox(box) {
+  return box ? $$('.chip.on', box).map(x => x.dataset.g).filter(Boolean) : [];
+}
 const toggle = path => `<label class="sw"><input type="checkbox" data-toggle="${path}" ${getPath(S, path) ? 'checked' : ''}><span></span></label>`;
 const range = (path, min, max, step) => `<input type="range" data-range="${path}" min="${min}" max="${max}" step="${step}" value="${getPath(S, path)}">`;
 function greet() {
@@ -690,6 +811,10 @@ const RAILS = [['Isekai', 'isekai'], ['Cinta', 'love'], ['Pahlawan', 'hero'], ['
 const MOODS = [['Isekai', 'isekai'], ['Romantis', 'romance'], ['Aksi', 'action'], ['Fantasi', 'fantasy'], ['Komedi', 'comedy'], ['Horor', 'horror'], ['Sekolah', 'school'], ['Sihir', 'magic'], ['Naga', 'dragon'], ['Raja', 'king']];
 const KICKS = ['Lagi rame dicari', 'Wajib coba', 'Pilihan hari ini', 'Banyak yang nungguin', 'Jangan sampai ketinggalan'];
 const siteStrip = () => `<div class="gstrip" style="margin-bottom:10px"><span class="muted" style="align-self:center;margin-right:6px">Sumber:</span>${seg('site', [['all', 'Semua'], ...SITES])}</div>`;
+const browseSiteStrip = (site = 'all', type = 'comic') => {
+  const opts = [['all', 'Semua'], ...SITES, ...(type === 'all' ? [['sakuranovel', 'Sakuranovel']] : [])];
+  return `<div class="gstrip" style="margin-bottom:10px"><span class="muted" style="align-self:center;margin-right:6px">Sumber:</span><div class="seg">${opts.map(([v, l]) => `<button type="button" data-act="bsite" data-v="${v}" class="${site === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+};
 const moodStrip = () => `<div class="gstrip">${MOODS.map(([l, q]) => `<a class="chip" href="#/browse?q=${enc(q)}">${l}</a>`).join('')}</div>`;
 function heroHTML(items, label) {
   return `<div class="hero" id="hero">${items.map((it, i) => `<div class="slide ${i === 0 ? 'on' : ''}"><div class="hero-bg" style="${bg(it.image)}"></div>
@@ -714,7 +839,7 @@ function contSection() {
   return `<section class="sec"><div class="sec-h"><h2>Lanjut baca yuk</h2><a class="more" href="#/library/continue">Semua ${ico('right', 16)}</a></div><div class="hscroll">${hist.map(h => {
     const novel = h.item.type === 'novel';
     const q = novel ? '' : 'p=' + (h.progress || 0).toFixed(3) + '&pg=' + (h.page || 0);
-    return `<a class="card" href="${hrefRead(h.slug, h.chapterId, q)}" title="${esc(h.item.title)}"><div class="cover">${novel ? novelCoverArt(h.item) : `<span class="ph">${esc(initialOf(h.item.title))}</span>${imgTag(h.item.image)}`}${novel ? '' : `<i class="bar"><b style="width:${Math.max(4, Math.round((h.progress || 0) * 100))}%"></b></i>`}</div><div class="ct">${esc(h.item.title)}</div><div class="cm">${esc(h.chapterTitle || '')}</div></a>`;
+    return `<a class="card" href="${hrefRead(h.slug, h.chapterId, q)}" title="${esc(h.item.title)}"><div class="cover">${novel ? novelCoverInner(h.item) : `<span class="ph">${esc(initialOf(h.item.title))}</span>${imgTag(h.item.image)}`}${novel ? '' : `<i class="bar"><b style="width:${Math.max(4, Math.round((h.progress || 0) * 100))}%"></b></i>`}</div><div class="ct">${esc(h.item.title)}</div><div class="cm">${esc(h.chapterTitle || '')}</div></a>`;
   }).join('')}</div></section>`;
 }
 function novelRail(items) {
@@ -758,17 +883,28 @@ let B = {}, moreIO;
 function viewBrowse(q) {
   navToken++;
   const type = q.get('type') === 'all' ? 'all' : 'comic';
-  B = { q: (q.get('q') || '').trim(), type, page: 1, items: [], hasNext: false, loading: false, sort: 'relevance' };
+  const rawSort = String(q.get('sort') || 'relevance').toLowerCase();
+  const sort = ['relevance', 'title', 'za', 'site', 'type'].includes(rawSort) ? rawSort : 'relevance';
+  const genres = parseGenreListParam(q.get('genres') || q.get('genre'));
+  const genreMode = parseGenreModeParam(q);
+  const site = String(q.get('site') || q.get('sites') || '').trim() || (type === 'all' ? 'all' : S.site);
+  B = { q: (q.get('q') || '').trim(), type, site, genres, genreMode, page: 1, items: [], hasNext: false, loading: false, sort };
   const typeQS = type === 'all' ? '&type=all' : '';
   const recents = L.searches.length ? `<div class="chips" style="margin-bottom:16px">${L.searches.slice(0, 8).map(s => `<a class="chip" href="#/browse?q=${enc(s)}${typeQS}">${ico('clock', 14)}&nbsp;${esc(s)}</a>`).join('')}</div>` : '';
-  const tabs = `<div class="toolbar" style="margin-bottom:12px"><div class="seg"><a class="${type === 'comic' ? 'on' : ''}" href="#/browse${B.q ? '?q=' + enc(B.q) : ''}">Komik</a><a class="${type === 'all' ? 'on' : ''}" href="#/browse?${B.q ? 'q=' + enc(B.q) + '&' : ''}type=all">Semua</a><a href="#/novels${B.q ? '?q=' + enc(B.q) : ''}">Novel</a></div></div>`;
-  setApp(`<div class="page-h"><div><h1>${type === 'all' ? 'Cari semua' : 'Cari komik'}</h1><p class="sub">${B.q ? 'Hasil buat “' + esc(B.q) + '”' : type === 'all' ? 'Komik dan novel dalam satu daftar' : 'Ketik judul yang kamu cari'}</p></div></div>
+  const comicHref = '#/browse' + (() => { const qs = buildBrowseParams({ ...B, type: 'comic' }); return qs ? '?' + qs : ''; })();
+  const allHref = '#/browse?' + buildBrowseParams({ ...B, type: 'all' });
+  const novelQs = buildNovelParams({ q: B.q, genres: B.genres, genreMode: B.genreMode });
+  const novelHref = '#/novels' + (novelQs ? '?' + novelQs : '');
+  const tabs = `<div class="toolbar" style="margin-bottom:12px"><div class="seg"><a class="${type === 'comic' ? 'on' : ''}" href="${comicHref}">Komik</a><a class="${type === 'all' ? 'on' : ''}" href="${allHref}">Semua</a><a href="${novelHref}">Novel</a></div></div>`;
+  const sel = (v) => B.sort === v ? 'selected' : '';
+  setApp(`<div class="page-h"><div><h1>${type === 'all' ? 'Cari semua' : 'Cari komik'}</h1><p class="sub">${B.q ? 'Hasil buat “' + esc(B.q) + '”' + (B.genres.length ? ' · filter genre aktif' : '') : type === 'all' ? 'Komik dan novel dalam satu daftar' : 'Ketik judul yang kamu cari'}</p></div></div>
     ${tabs}
     <form id="bform" class="bform"><div class="field">${ico('search', 18)}<input id="bq" type="search" maxlength="120" value="${esc(B.q)}" placeholder="${type === 'all' ? 'Cari komik atau novel…' : 'Misalnya: solo leveling'}" autocomplete="off"></div><button class="btn pri" type="submit">Cari</button>${B.q ? `<a class="btn" href="#/browse${type === 'all' ? '?type=all' : ''}">Reset</a>` : ''}</form>
-    ${recents}${type === 'comic' ? siteStrip() : ''}${moodStrip()}
-    ${B.q ? `<div class="toolbar" style="margin-top:16px"><select class="sel" id="bsort" aria-label="Urutkan"><option value="relevance">Paling relevan</option><option value="title">Judul A–Z</option><option value="za">Judul Z–A</option><option value="site">Sumber</option>${type === 'all' ? '<option value="type">Tipe</option>' : ''}</select><span class="muted" id="bcount"></span></div>
+    ${recents}${browseSiteStrip(B.site, type)}${moodStrip()}
+    ${B.q ? `${genreFilterHTML(B.genres, B.genreMode)}
+    <div class="toolbar"><select class="sel" id="bsort" aria-label="Urutkan"><option value="relevance" ${sel('relevance')}>Paling relevan</option><option value="title" ${sel('title')}>Judul A–Z</option><option value="za" ${sel('za')}>Judul Z–A</option><option value="site" ${sel('site')}>Sumber</option>${type === 'all' ? `<option value="type" ${sel('type')}>Tipe</option>` : ''}</select><span class="muted" id="bcount"></span></div>
     <div id="bres">${skelGrid(12)}</div><div id="bmore" style="text-align:center;margin-top:26px"></div>`
-      : '<div class="state" style="margin-top:20px"><h3>Mau nyari apa?</h3><p>Ketik judul di kolom atas, atau ketuk salah satu kata kunci di atas buat mulai jelajah.</p></div>'}`);
+      : '<div class="state" style="margin-top:20px"><h3>Mau nyari apa?</h3><p>Ketik judul di kolom atas, atau ketuk salah satu kata kunci di atas buat mulai jelajah. Setelah ada kata kunci, kamu bisa pakai filter genre, sumber, dan urutan.</p></div>'}`);
   if (B.q) { pushSearch(B.q); loadBrowse(true); }
 }
 async function loadBrowse(first) {
@@ -779,8 +915,10 @@ async function loadBrowse(first) {
   try {
     const r = await api.search(b.q, b.page, {
       type: b.type,
-      site: b.type === 'all' ? 'all' : S.site,
+      site: b.site || 'all',
       sort: b.sort === 'za' ? 'title' : b.sort === 'type' ? 'relevance' : b.sort,
+      genres: b.genres,
+      genreMode: b.genreMode,
     });
     if (b !== B) return;
     const seen = new Set(b.items.map(i => i.slug));
@@ -802,8 +940,9 @@ function renderBrowse() {
   if (B.sort === 'site') list.sort((a, b) => siteOf(a).localeCompare(siteOf(b), 'id') || a.title.localeCompare(b.title, 'id'));
   if (B.sort === 'type') list.sort((a, b) => a.type.localeCompare(b.type, 'id') || (b.score || 0) - (a.score || 0) || a.title.localeCompare(b.title, 'id'));
   const kinds = B.type === 'all' ? 'hasil' : 'judul';
-  $('#bres').innerHTML = list.length ? `<div class="grid">${list.map(i => card(i)).join('')}</div>` : `<div class="state"><h3>Hmm, kosong</h3><p>Nggak ada ${kinds} yang cocok. Coba kata kunci lain, misalnya sebagian judulnya saja.</p></div>`;
-  $('#bcount').textContent = list.length + ' ' + kinds + (B.failed && B.failed.length ? ' · gagal: ' + B.failed.join(', ') : '');
+  const genreNote = B.genres.length ? ` dengan filter genre ${esc(B.genres.join(B.genreMode === 'all' ? ' + ' : ' / '))}` : '';
+  $('#bres').innerHTML = list.length ? `<div class="grid">${list.map(i => card(i)).join('')}</div>` : `<div class="state"><h3>Hmm, kosong</h3><p>Nggak ada ${kinds} yang cocok${genreNote}. ${B.genres.length ? 'Coba longgarkan filter genrenya atau ganti kata kunci.' : 'Coba kata kunci lain, misalnya sebagian judulnya saja.'}</p></div>`;
+  $('#bcount').textContent = list.length + ' ' + kinds + (B.genres.length ? ' · filter genre aktif' : '') + (B.failed && B.failed.length ? ' · gagal: ' + B.failed.join(', ') : '');
   const more = $('#bmore');
   more.innerHTML = B.hasNext ? '<button class="btn" data-act="more">Muat lagi</button>' : (B.items.length ? '<span class="muted">Udah sampai ujung daftar</span>' : '');
   if (moreIO) moreIO.disconnect();
@@ -1590,11 +1729,18 @@ function applyNovelPrefs() {
   nv.style.setProperty('--nvfont', S.nrd.font === 'sans' ? 'var(--f-body)' : 'var(--f-serif)');
   nv.style.setProperty('--nvw', NV_W[S.nrd.width] || '680px');
 }
+function novelReaderCover() {
+  if (!NR) return '';
+  const rawCover = (NR.det && NR.det.image) ||
+    (NR.ch && NR.ch.series && NR.ch.series.cover ? absUrl(NR.ch.series.cover) : '');
+  if (rawCover) return rawCover;
+  return NR.slug ? absUrl('/api/novels/cover/' + enc(NR.slug)) : '';
+}
 function saveNovelProgress() {
   if (!NR.on) return;
   const seriesTitle = novelSeriesTitle();
   L.hist[NR.key] = {
-    item: { slug: NR.key, title: seriesTitle, image: '', type: 'novel', chapterCount: (NR.det && NR.det.chapterCount) || 0 },
+    item: { slug: NR.key, title: seriesTitle, image: novelReaderCover(), type: 'novel', chapterCount: (NR.det && NR.det.chapterCount) || 0, genres: (NR.det && NR.det.genres) || [] },
     chapterId: NR.ch.id, chapterTitle: NR.chTitle || cleanChapterTitle(NR.ch.title, seriesTitle),
     ts: Date.now(), progress: 1, page: 0
   };
@@ -1608,7 +1754,7 @@ function toggleNovelBookmark() {
   const seriesTitle = novelSeriesTitle();
   if (i >= 0) { L.marks.splice(i, 1); toast('Penanda dihapus'); }
   else {
-    L.marks.push({ id, slug: NR.key, title: seriesTitle, image: '', type: 'novel', chapterId: NR.ch.id, chapterTitle: cleanChapterTitle(NR.ch.title, seriesTitle), progress: 1, page: 0, ts: Date.now() });
+    L.marks.push({ id, slug: NR.key, title: seriesTitle, image: novelReaderCover(), type: 'novel', chapterId: NR.ch.id, chapterTitle: cleanChapterTitle(NR.ch.title, seriesTitle), progress: 1, page: 0, ts: Date.now() });
     toast('Penanda disimpan');
   }
   saveLNow();
@@ -1692,7 +1838,17 @@ document.addEventListener('change', e => {
     if (t.value) L.shelf[target.key] = { status: t.value, item: target.item }; else delete L.shelf[target.key];
     saveLNow(); toast(t.value ? 'Masuk rak' : 'Keluar dari rak');
   }
-  else if (t.id === 'bsort') { B.sort = t.value; renderBrowse(); }
+  else if (t.id === 'bsort') {
+    if (B) {
+      B.sort = t.value; renderBrowse();
+      // Simpan urutan di URL tanpa memuat ulang halaman.
+      const { seg, q } = parseHash();
+      if (seg[0] === 'browse') {
+        if (t.value === 'relevance') q.delete('sort'); else q.set('sort', t.value);
+        history.replaceState(null, '', hashUrl(seg, q));
+      }
+    }
+  }
   else if (t.id === 'nsort') {
     const params = new URLSearchParams(location.hash.split('?')[1] || '');
     params.set('sort', t.value);
@@ -1713,8 +1869,32 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('submit', e => {
   if (e.target.id === 'gs') { e.preventDefault(); const q = $('#gq').value.trim(); if (q) { location.hash = `#/browse?q=${enc(q)}`; $('#gq').blur(); } }
-  else if (e.target.id === 'bform') { e.preventDefault(); const q = $('#bq').value.trim(); const all = B && B.type === 'all' ? '&type=all' : ''; location.hash = q ? `#/browse?q=${enc(q)}${all}` : `#/browse${all ? '?type=all' : ''}`; }
-  else if (e.target.id === 'nform') { e.preventDefault(); const q = $('#nq').value.trim(); location.hash = q ? `#/novels?q=${enc(q)}` : '#/novels'; }
+  else if (e.target.id === 'bform') {
+    e.preventDefault();
+    const q = $('#bq').value.trim();
+    const qs = buildBrowseParams({
+      q,
+      type: (B && B.type) || 'comic',
+      site: (B && B.site) || 'all',
+      genres: (B && B.genres) || [],
+      genreMode: (B && B.genreMode) || 'any',
+      sort: (B && B.sort) || 'relevance',
+    });
+    location.hash = '#/browse' + (qs ? '?' + qs : '');
+  }
+  else if (e.target.id === 'nform') {
+    e.preventDefault();
+    const q = $('#nq').value.trim();
+    const cur = parseHash().q;
+    const rawSort = cur.get('sort') || 'popular';
+    const qs = buildNovelParams({
+      q,
+      genres: parseGenreListParam(cur.get('genres') || cur.get('genre')),
+      genreMode: parseGenreModeParam(cur),
+      sort: ['popular', 'newest', 'title'].includes(rawSort) ? rawSort : 'popular',
+    });
+    location.hash = '#/novels' + (qs ? '?' + qs : '');
+  }
 });
 function pushSearch(q) { L.searches = [q, ...L.searches.filter(x => x !== q)].slice(0, 12); saveL(); }
 document.addEventListener('keydown', e => {
@@ -1733,6 +1913,48 @@ function act(a) {
   switch (n) {
     case 'retry': route(); break;
     case 'more': loadBrowse(false); break;
+    case 'bsite': {
+      const { seg, q } = parseHash();
+      if (seg[0] !== 'browse') break;
+      const v = a.dataset.v || 'all';
+      if (v === 'all') q.set('site', 'all'); else q.set('site', v);
+      location.hash = hashUrl(seg, q);
+      break;
+    }
+    case 'gpick': {
+      const box = a.closest('#genreBox');
+      if (!box) break;
+      if (!a.classList.contains('on') && $$('.chip.on', box).length >= 20) {
+        toast('Maksimal 20 genre sekali cari');
+        break;
+      }
+      a.classList.toggle('on');
+      const c = $('#gcount', box);
+      if (c) {
+        const n = $$('.chip.on', box).length;
+        c.textContent = n ? n + ' dipilih' : '(bisa pilih banyak)';
+      }
+      break;
+    }
+    case 'gmode': {
+      const box = a.closest('#genreBox');
+      if (!box) break;
+      $$('[data-act="gmode"]', box).forEach(x => x.classList.toggle('on', x === a));
+      break;
+    }
+    case 'gapply': {
+      const box = $('#genreBox');
+      if (!box) break;
+      const picked = selectedGenresFromBox(box);
+      const modeBtn = $('[data-act="gmode"].on', box) || $('[data-act="gmode"]', box);
+      const mode = modeBtn && modeBtn.dataset.v === 'all' ? 'all' : 'any';
+      applyGenrePick(picked, mode);
+      break;
+    }
+    case 'gclear': {
+      applyGenrePick([], 'any');
+      break;
+    }
     case 'hero': { const h = $('#hero'); if (h && h._go) h._go(+a.dataset.i); clearInterval(heroTimer); break; }
     case 'syn': { const s = $('#syn'); s.classList.toggle('clamp'); a.textContent = s.classList.contains('clamp') ? 'Baca selengkapnya' : 'Ringkas'; break; }
     case 'chsort': D.dir = D.dir === 'desc' ? 'asc' : 'desc'; $('#chdir').textContent = D.dir === 'desc' ? 'Terbaru dulu' : 'Terlama dulu'; renderChapters(); break;

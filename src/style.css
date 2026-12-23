@@ -163,7 +163,13 @@ input.txt { padding-left: 16px; }
 .bform { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
 .toolbar { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
 .gen { margin-bottom: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; }
-.gen summary { cursor: pointer; font-weight: 700; }
+.gen summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; list-style: none; }
+.gen summary::-webkit-details-marker { display: none; }
+.gen summary::before { content: "▸"; color: var(--accent); width: 14px; flex: none; }
+.gen[open] summary::before { content: "▾"; }
+.gen summary .muted { font-size: 13px; }
+.gen .toolbar { margin: 12px 0 0; }
+.gen .seg button { padding: 5px 11px; font-size: 12.5px; }
 .gen .chips { margin-top: 12px; max-height: 220px; overflow: auto; }
 
 /* ---------- states ---------- */
