@@ -161,6 +161,29 @@ a.chip:hover, button.chip:hover { color: var(--ink); border-color: var(--accent)
 input.txt { padding-left: 16px; }
 .field input:focus, input.txt:focus { border-color: var(--accent); }
 .bform { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+/* ---------- saran pencarian sebelum Enter ---------- */
+.sug { position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 45; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 6px; overflow: hidden; animation: fadein .12s ease both; }
+.sug[hidden] { display: none; }
+.sug-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 9px 4px; font: 800 10.5px var(--f-body); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+.sug-head em { font-style: normal; letter-spacing: 0; font-size: 11px; }
+.sug-list { max-height: min(46vh, 360px); overflow: auto; scrollbar-width: thin; }
+.sug-item { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 11px; min-width: 0; transition: background .12s; }
+.sug-item:hover, .sug-item.on { background: var(--surface2); }
+.sug-art { position: relative; flex: 0 0 38px; aspect-ratio: 3 / 4; border-radius: 7px; overflow: hidden; background: linear-gradient(150deg, hsl(var(--h, 220) 52% 32%), hsl(calc(var(--h, 220) + 30) 58% 14%)); color: #fff; display: grid; place-items: center; }
+.sug-art .ph { font: 800 17px var(--f-display); opacity: .9; }
+.sug-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.sug-tx { flex: 1; min-width: 0; display: block; }
+.sug-tx b { display: block; font-size: 13.5px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sug-tx small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sug-tx mark { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 4px; padding: 0 1px; }
+.sug-go { color: var(--muted); flex: none; opacity: .7; }
+.sug .ic { position: static; left: auto; top: auto; transform: none; color: inherit; }
+.sug-item:hover .sug-go, .sug-item.on .sug-go { color: var(--accent); opacity: 1; }
+.sug-foot { display: flex; gap: 12px; justify-content: flex-end; padding: 6px 9px 2px; border-top: 1px solid var(--line); margin-top: 4px; font-size: 11px; color: var(--muted); flex-wrap: wrap; }
+.sug-empty { padding: 8px 9px 10px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.sug-state { padding: 6px 8px 10px; display: grid; gap: 6px; }
+.sug-sk { display: block; height: 36px; border-radius: 10px; background: linear-gradient(90deg, var(--surface2), color-mix(in srgb, var(--surface2) 55%, var(--surface)), var(--surface2)); background-size: 200% 100%; animation: sugshim 1.2s linear infinite; }
+@keyframes sugshim { to { background-position: -200% 0; } }
 .toolbar { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; margin-bottom: 18px; }
 .gen { margin-bottom: 18px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 16px; }
 .gen summary { cursor: pointer; font-weight: 700; display: flex; align-items: center; gap: 8px; list-style: none; }

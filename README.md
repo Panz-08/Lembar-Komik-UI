@@ -17,6 +17,9 @@ di server. Jadi API key tidak ikut ke bundle JavaScript atau DevTools.
 ## Fitur
 
 - **Komik** - cari lintas situs, detail komik, daftar chapter, dan pembaca webtoon/manga.
+- **Saran sebelum Enter** - saat mengetik di kolom pencarian (beranda, tab Cari, atau Novel),
+  muncul dropdown saran judul yang mirip lengkap dengan cover, tipe, dan sumber. Bisa dipilih
+  pakai panah atas/bawah + Enter, klik, atau Esc untuk menutup.
 - **Pencarian gabungan & lanjutan** - tab **Semua** menggabungkan hasil komik dan novel dalam
   satu daftar, dengan skor relevansi dan penggabungan judul yang sama dari beberapa sumber.
   Filter genre lengkap (bisa pilih banyak, mode salah satu/semua) tersedia di pencarian komik,
@@ -70,6 +73,7 @@ Lembar memakai endpoint API versi terbaru:
 - `GET /api/search?q=&type=comic|novel|all&site=&genres=&genreMode=any|all&sort=relevance|title|site|type&dedupe=1`
   untuk tab **Cari** dan **Semua**. Hasil novel dan komik dinormalisasi ke bentuk kartu yang sama.
   `genres` berisi satu atau beberapa genre dipisah koma; `genreMode=all` mewajibkan semua genre cocok.
+  Saran pencarian memakai `limit=8&quick=1` supaya situs yang lambat tidak menahan dropdown.
 - `GET /api/novels?page=&limit=&sort=popular|newest|title&q=&genres=&genreMode=any|all` untuk rak
   novel dan pencarian novel dengan filter genre.
 - `GET /api/novels/cover/:slug` untuk sampul novel (publik, tanpa API key; fallback SVG bila

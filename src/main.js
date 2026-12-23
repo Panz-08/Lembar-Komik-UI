@@ -315,6 +315,8 @@ const api = {
     const genres = Array.isArray(opts.genres) ? opts.genres.filter(Boolean) : parseGenreListParam(opts.genres);
     const params = new URLSearchParams({ q, page: String(page), type, sort, dedupe: '1' });
     if (site && site !== 'all') params.set('site', site);
+    if (opts.limit) params.set('limit', String(opts.limit));
+    if (opts.quick) params.set('quick', '1');
     if (genres.length) {
       params.set('genres', genres.join(','));
       if (opts.genreMode === 'all') params.set('genreMode', 'all');
@@ -782,6 +784,7 @@ function updateChrome(page) {
   $('#tabbar').innerHTML = defs.map(d => `<a href="${d[3]}" class="${on === d[0] ? 'on' : ''}">${ico(d[2], 22)}${d[1]}</a>`).join('');
 }
 function route() {
+  closeSug();
   stopReader();
   stopNovelReader();
   clearInterval(heroTimer); clearInterval(meterTimer);
@@ -1804,6 +1807,197 @@ function onNovelKey(e) {
 }
 
 /* ============================================================
+   Saran pencarian sebelum Enter (#gq, #bq, #nq)
+   ============================================================ */
+const SUG = { input: null, panel: null, items: [], index: -1, seq: 0, timer: 0, q: '' };
+const sugFold = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const sugTokens = q => sugFold(q).split(' ').filter(Boolean);
+function sugScore(title, q) {
+  const t = sugFold(title);
+  const tokens = sugTokens(q);
+  if (!t || !tokens.length) return 0;
+  const qs = tokens.join(' ');
+  let score = 0;
+  if (t === qs) score += 100;
+  else if (t.startsWith(qs)) score += 65;
+  else if (t.includes(qs)) score += 45;
+  let matched = 0;
+  const titleTokens = t.split(' ');
+  for (const tok of tokens) {
+    if (t.includes(tok)) { matched += 1; score += 18; continue; }
+    if (titleTokens.some(tt => tt.startsWith(tok) || (tok.length >= 3 && tt.includes(tok)))) { matched += 0.8; score += 12; continue; }
+    // kemiripan huruf: sebagian besar huruf kata kunci muncul berurutan di judul
+    if (tok.length >= 4) {
+      let i = 0;
+      for (const ch of t) if (ch === tok[i]) i += 1;
+      if (i >= Math.ceil(tok.length * 0.75)) { matched += 0.5; score += 6; }
+    }
+  }
+  return score + Math.round((matched / tokens.length) * 20);
+}
+function sugHighlight(title, q) {
+  const words = [...new Set(sugTokens(q))].filter(w => w.length >= 2).sort((a, b) => b.length - a.length);
+  if (!words.length) return esc(title);
+  const rx = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+  return String(title || '').split(rx).map((part, i) => i % 2 ? `<mark>${esc(part)}</mark>` : esc(part)).join('');
+}
+function sugQueryFor(input, q) {
+  if (input.id === 'nq') return { type: 'novel', site: 'all', limit: 8 };
+  if (input.id === 'bq') return { type: (B && B.type) || 'comic', site: (B && B.site) || 'all', limit: 8, quick: true };
+  return { type: 'all', site: 'all', limit: 8, quick: true };
+}
+function sugMount(input) {
+  const field = input.closest('.field') || input.closest('.gsearch');
+  if (!field) return null;
+  let panel = field.querySelector('.sug');
+  if (!panel) {
+    panel = document.createElement('div');
+    panel.className = 'sug';
+    panel.id = 'sug-' + input.id;
+    panel.hidden = true;
+    panel.setAttribute('role', 'listbox');
+    panel.setAttribute('aria-label', 'Saran pencarian');
+    field.appendChild(panel);
+  }
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
+  input.setAttribute('aria-controls', panel.id);
+  return panel;
+}
+function sugShow(input, html) {
+  const panel = sugMount(input);
+  if (!panel) return;
+  SUG.input = input; SUG.panel = panel;
+  panel.innerHTML = html;
+  panel.hidden = false;
+  input.setAttribute('aria-expanded', 'true');
+}
+function closeSug() {
+  clearTimeout(SUG.timer);
+  SUG.timer = 0;
+  SUG.seq += 1;
+  if (SUG.panel) SUG.panel.hidden = true;
+  if (SUG.input) {
+    SUG.input.setAttribute('aria-expanded', 'false');
+    SUG.input.removeAttribute('aria-activedescendant');
+  }
+  SUG.items = []; SUG.index = -1; SUG.q = '';
+}
+function sugRowHTML(it, i, q) {
+  const novel = it.type === 'novel';
+  const img = it.image ? `<img src="${esc(it.image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : '';
+  const sub = novel
+    ? `Novel · ${Number(it.chapterCount || 0).toLocaleString('id-ID')} chapter`
+    : `Komik · ${siteName(siteOf(it))}`;
+  const active = i === SUG.index;
+  return `<a class="sug-item${active ? ' on' : ''}" role="option" id="sug-${(SUG.input && SUG.input.id) || 'q'}-${i}" aria-selected="${active}" href="${hrefTitle(it.slug)}" data-sug-i="${i}">
+    <span class="sug-art" style="--h:${hueOf(it.title || it.slug)}"><span class="ph">${esc(initialOf(it.title))}</span>${img}</span>
+    <span class="sug-tx"><b>${sugHighlight(it.title, q)}</b><small>${esc(sub)}</small></span>
+    <span class="sug-go">${ico('right', 16)}</span></a>`;
+}
+function sugPaint(input, q) {
+  const panel = SUG.panel && SUG.input === input ? SUG.panel : input.closest('.field, .gsearch')?.querySelector('.sug');
+  if (!panel) return;
+  $$('.sug-item', panel).forEach((el, i) => {
+    const on = i === SUG.index;
+    el.classList.toggle('on', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+    if (on) {
+      el.scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', el.id);
+    }
+  });
+  if (SUG.index < 0) input.removeAttribute('aria-activedescendant');
+}
+async function sugLoad(input, q) {
+  const seq = ++SUG.seq;
+  const cfg = sugQueryFor(input, q);
+  sugShow(input, `<div class="sug-head"><span>Mencari yang mirip…</span></div><div class="sug-state"><i class="sug-sk"></i><i class="sug-sk"></i><i class="sug-sk"></i></div>`);
+  SUG.items = []; SUG.index = -1; SUG.q = q;
+  try {
+    const r = await api.search(q, 1, cfg);
+    if (seq !== SUG.seq || SUG.input !== input) return;
+    const items = (r.items || []).slice(0, 8).map((it, i) => ({ it, i, score: sugScore(it.title, q) }));
+    items.sort((a, b) => b.score - a.score || a.i - b.i);
+    SUG.items = items.map(x => x.it);
+    if (!SUG.items.length) {
+      sugShow(input, `<div class="sug-head"><span>Saran pencarian</span></div><div class="sug-empty">Belum ada yang mirip “${esc(q)}”. Tekan Enter buat cari tetap.</div><div class="sug-foot"><span>Enter cari</span><span>Esc tutup</span></div>`);
+      return;
+    }
+    sugShow(input, `<div class="sug-head"><span>Saran pencarian</span><em>${SUG.items.length}</em></div><div class="sug-list">${SUG.items.map((it, i) => sugRowHTML(it, i, q)).join('')}</div><div class="sug-foot"><span>↑↓ pilih</span><span>Enter buka</span><span>Esc tutup</span></div>`);
+  } catch (err) {
+    if (seq !== SUG.seq || SUG.input !== input) return;
+    SUG.items = []; SUG.index = -1;
+    sugShow(input, `<div class="sug-head"><span>Saran pencarian</span></div><div class="sug-empty">Saran belum bisa dimuat. Tekan Enter buat cari tetap.</div>`);
+  }
+}
+function sugInput(t) {
+  if (!t || !['gq', 'bq', 'nq'].includes(t.id)) return;
+  const q = t.value.trim().slice(0, 120);
+  SUG.seq += 1;
+  clearTimeout(SUG.timer);
+  SUG.timer = 0;
+  if (q.length < 2) { closeSug(); return; }
+  if (SUG.input && SUG.input !== t) closeSug();
+  SUG.input = t; SUG.q = q; SUG.items = []; SUG.index = -1;
+  if (SUG.panel && !SUG.panel.hidden) sugPaint(t, q);
+  SUG.timer = setTimeout(() => { sugLoad(t, q); }, 180);
+}
+function sugMove(dir) {
+  if (!SUG.items.length) return;
+  SUG.index = SUG.index < 0
+    ? (dir > 0 ? 0 : SUG.items.length - 1)
+    : (SUG.index + dir + SUG.items.length) % SUG.items.length;
+  sugPaint(SUG.input, SUG.q);
+}
+function selectSug(it) {
+  if (!it) return;
+  const input = SUG.input;
+  const href = hrefTitle(it.slug);
+  closeSug();
+  if (input) { input.value = it.title || input.value; input.blur(); }
+  location.hash = href;
+}
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t && ['gq', 'bq', 'nq'].includes(t.id)) sugInput(t);
+});
+document.addEventListener('focusin', e => {
+  const t = e.target;
+  if (!t || !['gq', 'bq', 'nq'].includes(t.id)) return;
+  sugMount(t);
+  if (SUG.input && SUG.input !== t) closeSug();
+  if (t.value.trim().length >= 2) sugInput(t);
+});
+document.addEventListener('click', e => {
+  if (e.target.closest('.sug-item')) { closeSug(); return; }
+  if (!e.target.closest('.sug') && !e.target.closest('#gq, #bq, #nq')) closeSug();
+});
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (!t || !['gq', 'bq', 'nq'].includes(t.id)) return;
+  if (!SUG.panel || SUG.panel.hidden || SUG.input !== t) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!SUG.items.length) return;
+    e.preventDefault();
+    sugMove(e.key === 'ArrowDown' ? 1 : -1);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSug();
+  } else if (e.key === 'Enter') {
+    if (SUG.index >= 0 && SUG.items[SUG.index]) {
+      e.preventDefault();
+      selectSug(SUG.items[SUG.index]);
+    } else {
+      closeSug();
+    }
+  } else if (e.key === 'Tab') {
+    closeSug();
+  }
+});
+
+/* ============================================================
    Event global
    ============================================================ */
 function prefChanged(p) {
@@ -2065,7 +2259,7 @@ function importData(file) {
 }
 document.addEventListener('error', e => {
   const t = e.target;
-  if (t.tagName === 'IMG' && (t.classList.contains('cimg') || t.closest('.hc,.dcover,.th'))) t.style.display = 'none';
+  if (t.tagName === 'IMG' && (t.classList.contains('cimg') || t.closest('.hc,.dcover,.th,.sug-art'))) t.style.display = 'none';
 }, true);
 
 /* ============================================================
