@@ -49,6 +49,8 @@ export default defineConfig(({ mode }) => {
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//],
           cleanupOutdatedCaches: true,
+          skipWaiting: true,
+          clientsClaim: true,
           runtimeCaching: [
             {
               // Gambar chapter: cache dulu supaya chapter yang sudah dibuka tetap
@@ -64,13 +66,15 @@ export default defineConfig(({ mode }) => {
             },
             {
               // Metadata komik/novel: tampilkan versi cache dulu, lalu perbarui.
-              // Dibatasi 200 entri / 24 jam.
+              // Dibatasi 200 entri / 24 jam. Endpoint cover tidak ikut di-cache
+              // di sini supaya sampul asli/fallback baru tidak tertahan cache PWA.
               urlPattern: ({ url, request }) =>
                 request.method === 'GET' &&
-                /^\/api\/(sites|sources|search|comics|chapters|novels)/.test(url.pathname),
+                /^\/api\/(sites|sources|search|comics|chapters|novels)(\/|$)/.test(url.pathname) &&
+                !/^\/api\/novels\/cover\//.test(url.pathname),
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'lembar-api',
+                cacheName: 'lembar-api-v3',
                 expiration: { maxEntries: 200, maxAgeSeconds: DAY },
                 cacheableResponse: { statuses: [0, 200] },
               },

@@ -229,6 +229,24 @@ const absUrl = u => {
   if (!base() && path.startsWith('/api/')) return proxyUrl(path.slice('/api'.length));
   return base() + path;
 };
+// Versi query cover dinaikkan saat perbaikan resolusi cover berubah; ini
+// mem-bypass cache browser/PWA lama yang sempat menyimpan SVG fallback.
+const COVER_VERSION = '3';
+const novelCoverUrl = (u, title) => {
+  if (!u) return '';
+  const raw = String(u);
+  const full = absUrl(raw);
+  if (!/\/api\/novels\/cover\//.test(raw)) return full;
+  try {
+    const url = new URL(full, location.origin);
+    url.searchParams.set('v', COVER_VERSION);
+    const t = String(title || '').replace(/\s+/g, ' ').trim();
+    if (t) url.searchParams.set('title', t.slice(0, 160));
+    return url.origin === location.origin ? url.pathname + url.search + url.hash : url.href;
+  } catch (e) {
+    return full;
+  }
+};
 async function request(path, attempt = 0) {
   // Timer dipasang sebelum antrian supaya request tidak bisa "loading" selamanya
   // hanya karena menunggu slot di antrian.
@@ -354,7 +372,7 @@ function ascChapters(chs) {
 const normNovel = n => ({
   slug: nk(n.slug), rawSlug: n.slug, title: n.title || n.slug, type: 'novel',
   // Endpoint cover stabil dari API (selalu mengembalikan gambar; fallback SVG).
-  image: n.cover ? absUrl(n.cover) : coverOf(n),
+  image: n.cover ? novelCoverUrl(n.cover, n.title) : coverOf(n),
   genres: Array.isArray(n.genres) ? n.genres : (n.genre ? String(n.genre).split(',').map(x => x.trim()).filter(Boolean) : []),
   chapterCount: Number(n.chapterCount) || 0, source: n.source || 'Sakuranovel',
   url: n.url || '', description: n.description || '',
@@ -412,7 +430,7 @@ function novelUpdateRow(ch) {
   const title = cleanChapterTitle(ch.title, series.title);
   const slug = series.slug || '';
   const href = slug ? `#/novel/${enc(slug)}/${enc(ch.id)}` : '#/novels';
-  const cover = series.cover ? absUrl(series.cover) : '';
+  const cover = series.cover ? novelCoverUrl(series.cover, series.title || title) : '';
   return `<a class="nupd" href="${href}">
     <span class="art">${novelCoverInner({ title: series.title || title, slug, image: cover, chapterCount: 0 }, 'sm', ch.number ? 'Ch. ' + ch.number : 'Baru')}</span>
     <span class="tx"><b>${esc(series.title || 'Novel')}</b><span>${esc(title)}</span><em>${esc(shortDate(ch.date))}</em></span>
@@ -1735,9 +1753,11 @@ function applyNovelPrefs() {
 function novelReaderCover() {
   if (!NR) return '';
   const rawCover = (NR.det && NR.det.image) ||
-    (NR.ch && NR.ch.series && NR.ch.series.cover ? absUrl(NR.ch.series.cover) : '');
+    (NR.ch && NR.ch.series && NR.ch.series.cover
+      ? novelCoverUrl(NR.ch.series.cover, NR.ch.series.title)
+      : '');
   if (rawCover) return rawCover;
-  return NR.slug ? absUrl('/api/novels/cover/' + enc(NR.slug)) : '';
+  return NR.slug ? novelCoverUrl('/api/novels/cover/' + enc(NR.slug), novelSeriesTitle()) : '';
 }
 function saveNovelProgress() {
   if (!NR.on) return;
@@ -2265,6 +2285,13 @@ document.addEventListener('error', e => {
 /* ============================================================
    Mulai
    ============================================================ */
+// Buang cache metadata PWA lama yang mungkin masih menyimpan sampul novel
+// generatif (SVG huruf) dari sebelum resolusi cover asli diperbaiki.
+if ('caches' in window) {
+  caches.keys()
+    .then(keys => Promise.all(keys.filter(k => k === 'lembar-api').map(k => caches.delete(k))))
+    .catch(() => {});
+}
 function updateOffline() {
   const el = $('#offline');
   if (el) el.hidden = navigator.onLine;

@@ -48,7 +48,8 @@ Lembar memakai [`vite-plugin-pwa`](https://vite-pwa-org.netlify.app/) untuk meng
 - Shell aplikasi (HTML/JS/CSS/ikon) di-*precache*.
 - Gambar chapter di-cache dengan strategi **CacheFirst**, maksimal 120 gambar / 7 hari.
 - Metadata komik, chapter, dan novel di-cache dengan **StaleWhileRevalidate**, maksimal
-  200 entri / 24 jam.
+  200 entri / 24 jam. Endpoint cover novel (`/api/novels/cover/...`) tidak di-cache oleh
+  service worker supaya cover asli tidak tertahan sampul lama.
 - Chapter yang sudah pernah dibuka tetap bisa dibaca saat offline. Cache lama dibersihkan
   otomatis saat service worker diperbarui.
 
@@ -62,8 +63,9 @@ paragraf biasa. Pembaca novel di Lembar menampilkan teks itu dengan tipografi ya
 lengkap dengan penanda, daftar chapter, dan tombol **Buka di Sakuranovel** kalau kamu mau
 membacanya langsung di sumber. Teks tetap milik penulis dan penerjemahnya.
 
-Sampul novel diambil dari endpoint cover API (`/api/novels/cover/:slug`). Kalau cover asli tidak
-bisa diambil dari sumber, API mengirim sampul SVG generatif yang deterministik; Lembar juga
+Sampul novel diambil dari endpoint cover API (`/api/novels/cover/:slug`, dengan query versi
+dan judul untuk membantu mirror serta mem-bypass cache lama). Kalau cover asli tidak bisa
+diambil dari sumber, API mengirim sampul SVG generatif yang deterministik; Lembar juga
 menyimpan sampul generatif di belakang gambar sebagai fallback kalau gambar gagal dimuat.
 
 ## Integrasi dengan API
