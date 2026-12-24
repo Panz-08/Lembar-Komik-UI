@@ -278,14 +278,14 @@ const mc = new Map();
 function cacheGet(path, ttl) {
   const c = mc.get(path);
   if (c && Date.now() - c.t < ttl) return c.v;
-  try { const raw = sessionStorage.getItem('lc2:' + path); if (raw) { const o = JSON.parse(raw); if (Date.now() - o.t < ttl) { mc.set(path, o); return o.v; } } } catch (e) { /* ignore */ }
+  try { const raw = sessionStorage.getItem('lc3:' + path); if (raw) { const o = JSON.parse(raw); if (Date.now() - o.t < ttl) { mc.set(path, o); return o.v; } } } catch (e) { /* ignore */ }
   return null;
 }
 function cacheSet(path, v) {
   const o = { t: Date.now(), v };
   mc.set(path, o);
-  try { const s = JSON.stringify(o); if (s.length < 400000) sessionStorage.setItem('lc2:' + path, s); }
-  catch (e) { try { Object.keys(sessionStorage).filter(k => k.startsWith('lc2:')).forEach(k => sessionStorage.removeItem(k)); } catch (_) { /* ignore */ } }
+  try { const s = JSON.stringify(o); if (s.length < 400000) sessionStorage.setItem('lc3:' + path, s); }
+  catch (e) { try { Object.keys(sessionStorage).filter(k => k.startsWith('lc3:')).forEach(k => sessionStorage.removeItem(k)); } catch (_) { /* ignore */ } }
 }
 const inflight = new Map();
 function get(path, ttl = 300000) {
@@ -416,7 +416,7 @@ const nApi = {
   chapters: (slug, { page = 1, limit = 50, order = 'desc' } = {}) =>
     get(`/novels/${enc(slug)}/chapters?page=${page}&limit=${limit}&order=${enc(order)}`, 300000)
       .then(d => ({ novel: normNovel(d.novel || {}), items: (d.items || []).map(normNovelChapter), pagination: d.pagination || {} })),
-  chapter: id => get(`/novels/chapters/${enc(id)}?content=1`, 1800000).then(normNovelChapter),
+  chapter: id => get(`/novels/chapters/${enc(id)}?content=1&v=2`, 1800000).then(normNovelChapter),
   randomChapter: slug => get(`/novels/${enc(slug)}/random-chapter`, 0)
     .then(d => ({ novel: normNovel(d.novel || {}), chapter: normNovelChapter(d.chapter || {}) })),
   genres: ({ limit = 30 } = {}) => get(`/novels/genres?limit=${limit}`, 3600000).then(d => d.items || [])
@@ -1713,8 +1713,10 @@ function renderNovelReader() {
       <aside class="${full ? 'nv-source' : 'nv-preview'}"><span class="k">${full ? 'Sumber teks' : 'Cuplikan singkat'}</span>
         <p>${full
           ? `Teks chapter ini diambil dari Sakuranovel${ch.contentSource === 'mgnovel' ? ' lewat mirror MGNovel' : ''}. Kalau mau baca di situs aslinya, buka sumbernya. Hak cipta teks tetap milik penulis dan penerjemahnya.`
-          : 'Cuplikan ini diambil dari Sakuranovel. Teks lengkapnya bisa dibaca di situs sumber, biar karya penulis dan penerjemahnya tetap di tempat aslinya.'}</p>
-        <div class="acts">${readUrl ? `<a class="btn pri" href="${esc(readUrl)}" target="_blank" rel="noopener">${ico('book', 18)} ${full ? 'Buka di Sakuranovel' : 'Baca chapter lengkap'}</a>` : ''}<a class="btn" href="${hrefTitle(NR.key)}">Daftar chapter</a></div>
+          : 'Cuplikan ini diambil dari Sakuranovel. Teks lengkap chapter belum berhasil dimuat otomatis. Coba muat ulang dulu supaya teksnya tampil langsung di sini.'}</p>
+        <div class="acts">${full
+          ? (readUrl ? `<a class="btn pri" href="${esc(readUrl)}" target="_blank" rel="noopener">${ico('book', 18)} Buka di Sakuranovel</a>` : '')
+          : `<button class="btn pri" data-act="nretry">${ico('refresh', 18)} Muat ulang chapter</button>${readUrl ? `<a class="btn" href="${esc(readUrl)}" target="_blank" rel="noopener">Buka sumber</a>` : ''}`}<a class="btn" href="${hrefTitle(NR.key)}">Daftar chapter</a></div>
       </aside>
       <nav class="nv-nav">
         ${NR.prev ? `<a href="${hrefRead(NR.key, NR.prev.id)}"><span>Chapter sebelumnya</span><b>${esc(cleanChapterTitle(NR.prev.title, seriesTitle))}</b></a>` : '<span></span>'}
@@ -1739,6 +1741,25 @@ function renderNovelReader() {
     };
     v.onscroll();
     v.focus({ preventScroll: true });
+  }
+}
+async function reloadNovelChapter(btn) {
+  if (!NR.on || !NR.ch || !btn || btn.disabled) return;
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = ico('refresh', 18) + ' Memuat ulang…';
+  try {
+    const raw = await withDeadline(request(`/novels/chapters/${enc(NR.ch.id)}?content=1&_r=${Date.now()}`), 25000);
+    if (!NR.on) return;
+    const ch = normNovelChapter(raw);
+    if (!ch || !ch.id) throw new Error('Chapter tidak tersedia');
+    NR.ch = ch;
+    renderNovelReader();
+    saveNovelProgress();
+    toast(ch.paragraphs.length && !ch.contentPartial ? 'Teks lengkap berhasil dimuat' : 'Teks lengkap masih belum tersedia');
+  } catch (e) {
+    toast(e.message || 'Gagal memuat ulang chapter');
+    if (btn.isConnected) { btn.disabled = false; btn.innerHTML = old; }
   }
 }
 function applyNovelPrefs() {
@@ -2120,7 +2141,7 @@ function saveApiFrom(sel) {
   const v = $(sel).value.trim().replace(/\/+$/, '');
   if (v && !/^https?:\/\//.test(v)) return toast('Alamat harus diawali http:// atau https://');
   S.api = v; saveS(); mc.clear();
-  try { Object.keys(sessionStorage).filter(k => k.startsWith('lc2:')).forEach(k => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
+  try { Object.keys(sessionStorage).filter(k => k.startsWith('lc3:')).forEach(k => sessionStorage.removeItem(k)); } catch (e) { /* ignore */ }
   toast('Alamat API disimpan');
   return true;
 }
@@ -2257,6 +2278,7 @@ function act(a) {
     case 'nsettings': openNovelSheet('settings', a); break;
     case 'nprev': goNovelChapter(NR.prev && NR.prev.id); break;
     case 'nnext': goNovelChapter(NR.next && NR.next.id); break;
+    case 'nretry': reloadNovelChapter(a); break;
     default: break;
   }
 }

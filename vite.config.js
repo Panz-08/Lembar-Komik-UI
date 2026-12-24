@@ -74,7 +74,7 @@ export default defineConfig(({ mode }) => {
                 !/^\/api\/novels\/cover\//.test(url.pathname),
               handler: 'StaleWhileRevalidate',
               options: {
-                cacheName: 'lembar-api-v3',
+                cacheName: 'lembar-api-v4',
                 expiration: { maxEntries: 200, maxAgeSeconds: DAY },
                 cacheableResponse: { statuses: [0, 200] },
               },
