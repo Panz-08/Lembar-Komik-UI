@@ -392,7 +392,9 @@ function normNovelChapter(c) {
     paragraphs: Array.isArray(c.paragraphs) ? c.paragraphs : [],
     content: c.content || '', wordCount: Number(c.wordCount) || 0,
     readingMinutes: Number(c.readingMinutes) || 0,
-    contentAvailable: Boolean(c.contentAvailable)
+    contentAvailable: Boolean(c.contentAvailable),
+    contentPartial: Boolean(c.contentPartial),
+    contentSource: c.contentSource || ''
   };
 }
 const nApi = {
@@ -1682,7 +1684,7 @@ function renderNovelReader() {
   const label = cleanChapterTitle(ch.title, seriesTitle);
   const kicker = `Sakuranovel${ch.number ? ' · Chapter ' + ch.number : ''}`;
   const readUrl = ch.readAt || ch.url;
-  const full = ch.paragraphs && ch.paragraphs.length > 0;
+  const full = ch.paragraphs && ch.paragraphs.length > 0 && !ch.contentPartial;
   const paras = full
     ? ch.paragraphs.map(p => `<p>${esc(p)}</p>`).join('')
     : ch.excerpt
@@ -1710,7 +1712,7 @@ function renderNovelReader() {
       ${full ? '<div class="nv-end" aria-hidden="true">• • •</div>' : ''}
       <aside class="${full ? 'nv-source' : 'nv-preview'}"><span class="k">${full ? 'Sumber teks' : 'Cuplikan singkat'}</span>
         <p>${full
-          ? 'Teks chapter ini diambil dari Sakuranovel. Kalau mau baca di situs aslinya, buka sumbernya. Hak cipta teks tetap milik penulis dan penerjemahnya.'
+          ? `Teks chapter ini diambil dari Sakuranovel${ch.contentSource === 'mgnovel' ? ' lewat mirror MGNovel' : ''}. Kalau mau baca di situs aslinya, buka sumbernya. Hak cipta teks tetap milik penulis dan penerjemahnya.`
           : 'Cuplikan ini diambil dari Sakuranovel. Teks lengkapnya bisa dibaca di situs sumber, biar karya penulis dan penerjemahnya tetap di tempat aslinya.'}</p>
         <div class="acts">${readUrl ? `<a class="btn pri" href="${esc(readUrl)}" target="_blank" rel="noopener">${ico('book', 18)} ${full ? 'Buka di Sakuranovel' : 'Baca chapter lengkap'}</a>` : ''}<a class="btn" href="${hrefTitle(NR.key)}">Daftar chapter</a></div>
       </aside>
@@ -2279,7 +2281,10 @@ function importData(file) {
 }
 document.addEventListener('error', e => {
   const t = e.target;
-  if (t.tagName === 'IMG' && (t.classList.contains('cimg') || t.closest('.hc,.dcover,.th,.sug-art'))) t.style.display = 'none';
+  if (t.tagName === 'IMG' && (t.classList.contains('cimg') || t.closest('.hc,.dcover,.th,.sug-art,.art'))) {
+    t.classList.add('img-failed');
+    t.style.display = 'none';
+  }
 }, true);
 
 /* ============================================================

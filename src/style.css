@@ -120,8 +120,8 @@ main#app { max-width: 1240px; margin: 0 auto; padding: 22px 22px 100px; min-heig
 .slide.on { opacity: 1; visibility: visible; position: relative; }
 .hero-bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(36px) brightness(.45) saturate(1.5); z-index: -1; transform: scale(1.05); }
 .hero-in { display: flex; gap: 36px; padding: 34px 38px 44px; align-items: center; min-height: 330px; }
-.hero .hc { flex: 0 0 190px; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; background: rgba(255, 255, 255, .1); box-shadow: 0 20px 44px rgba(0, 0, 0, .55); transform: rotate(-3deg); border: 3px solid rgba(255, 255, 255, .85); }
-.hero .hc img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hero .hc { position: relative; flex: 0 0 190px; aspect-ratio: 3 / 4; border-radius: 18px; overflow: hidden; background: rgba(255, 255, 255, .1); box-shadow: 0 20px 44px rgba(0, 0, 0, .55); transform: rotate(-3deg); border: 3px solid rgba(255, 255, 255, .85); }
+.hero .hc img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .hero .kick { display: inline-block; font: 800 12px var(--f-body); letter-spacing: .12em; text-transform: uppercase; background: var(--sun); color: var(--sun-ink); padding: 4px 11px; border-radius: 7px; transform: rotate(-2deg); }
 .hero h2 { font-size: clamp(30px, 5vw, 56px); font-weight: 800; margin: 14px 0 12px; line-height: .98; letter-spacing: -.035em; max-width: 14em; }
 .hero .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -364,7 +364,7 @@ body.reading .top, body.reading .tabbar, body.reading main#app { display: none; 
 .sheet .chrow.cur { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
 
 /* ---------- novel: sampul generatif, rak, detail ---------- */
-.nart { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 14px; color: #fff; overflow: hidden;
+.nart { position: absolute; inset: 0; z-index: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 14px; color: #fff; overflow: hidden;
   background: radial-gradient(120% 85% at 85% 0%, hsl(calc(var(--h) + 35) 82% 62% / .55), transparent 62%), linear-gradient(152deg, hsl(var(--h) 58% 34%), hsl(calc(var(--h) + 26) 66% 12%)); }
 .nart::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(115deg, rgba(255, 255, 255, .07) 0 1px, transparent 1px 15px); mix-blend-mode: overlay; pointer-events: none; }
 .nart::after { content: ""; position: absolute; left: 13px; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, .18); }
@@ -377,6 +377,10 @@ body.reading .top, body.reading .tabbar, body.reading main#app { display: none; 
 .nart.sm b { font-size: 22px; }
 .nart.sm small { font-size: 7px; }
 .nart.sm::after { left: 5px; }
+/* Fallback sampul generatif cuma tampil kalau gambar asli gagal dimuat. */
+.nart:has(+ img:not(.img-failed)),
+.sug-art .ph:has(+ img:not(.img-failed)) { display: none; }
+img.img-failed { display: none !important; }
 .nhero .hero-bg { filter: none; }
 .nhero .hero-in { min-height: 360px; }
 .nhero .hc { background: transparent; position: relative; }
@@ -384,6 +388,7 @@ body.reading .top, body.reading .tabbar, body.reading main#app { display: none; 
 .nupd { display: flex; align-items: center; gap: 12px; padding: 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; min-width: 0; transition: border-color .15s, transform .12s; }
 .nupd:hover { border-color: var(--accent); transform: translateY(-2px); }
 .nupd .art { position: relative; flex: 0 0 48px; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: var(--surface2); }
+.nupd .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .nupd .tx { flex: 1; min-width: 0; }
 .nupd .tx b { display: block; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nupd .tx span { display: block; color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
